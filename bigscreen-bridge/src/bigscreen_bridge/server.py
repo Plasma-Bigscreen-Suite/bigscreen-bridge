@@ -291,12 +291,27 @@ class Bridge:
             self.clients.discard(client)
             await client.close()
 
+    async def refresh_installed(self):
+        """Re-read the installed Flatpak apps; on failure keep what the bridge knew."""
+        try:
+            listed = await process("flatpak", "list", "--app", "--columns=application")
+        except (OSError, TimeoutError, BridgeError) as exc:
+            LOG.warning("Could not list installed apps: %s", type(exc).__name__)
+            return
+        self.installed = set(listed.splitlines())
+
+    async def require_installed(self, app):
+        """Refuse an app that is not installed, after looking once more: it may be new."""
+        if app.flatpak not in self.installed:
+            await self.refresh_installed()
+        if app.flatpak not in self.installed:
+            raise BridgeError("not_installed", "Application is not installed")
+
     async def focus(self, app_id):
         app = next((a for a in APPS if a.id == app_id), None)
         if not app:
             raise BridgeError("unknown_app", "Unknown application")
-        if app.flatpak not in self.installed:
-            raise BridgeError("not_installed", "Application is not installed")
+        await self.require_installed(app)
         if not self.wm.ready.is_set():
             raise BridgeError("window_manager_unavailable", "No authoritative window snapshot")
         async with self.lock:
@@ -366,8 +381,7 @@ class Bridge:
         if adapter.prefix + request["content_type"] not in adapter.content_types(hook):
             raise BridgeError("unsupported", "The application does not advertise this navigation type")
         app = next(a for a in APPS if a.id == adapter.app)
-        if app.flatpak not in self.installed:
-            raise BridgeError("not_installed", "Application is not installed")
+        await self.require_installed(app)
         if not self.wm.ready.is_set():
             raise BridgeError("window_manager_unavailable", "No authoritative window snapshot")
         async with self.lock:
@@ -689,9 +703,7 @@ async def serve(config_path, diagnostics=None):
     for sig in (signal.SIGTERM, signal.SIGINT):
         loop.add_signal_handler(sig, stopping.set)
     try:
-        bridge.installed = set(
-            (await process("flatpak", "list", "--app", "--columns=application")).splitlines()
-        )
+        await bridge.refresh_installed()
         await wm.start()
         bridge.diagnostics.started(config.get("port", 8765))
         # A second, read-only interface on the name the KWin receiver already owns.
@@ -741,7 +753,8 @@ async def serve(config_path, diagnostics=None):
                 if slow:
                     # Display, logind and PipeWire state need subprocesses; keep them off the fast path.
                     slow_at = now + SLOW_POLL
-                    jobs += [bridge.power.refresh(), bridge.audio.refresh()]
+                    # Apps installed or removed while the bridge runs.
+                    jobs += [bridge.power.refresh(), bridge.audio.refresh(), bridge.refresh_installed()]
                 if now >= lights_at:
                     lights_at = now + LIGHTS_POLL
                     jobs.append(bridge.lights.refresh())

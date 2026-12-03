@@ -76,9 +76,10 @@ async def test_system_commands_reach_their_module_and_notify(bridge):
 # --- focus and launching -----------------------------------------------------------------
 
 
-async def test_focus_refusals(bridge):
+async def test_focus_refusals(bridge, monkeypatch):
     b, _ = bridge
     await refused(b.focus("nope"), "unknown_app")
+    monkeypatch.setattr(server, "process", AsyncMock(return_value=""))  # `flatpak list`: nothing
     b.installed = set()
     await refused(b.focus("stremio"), "not_installed")
     b.installed = {a.flatpak for a in APPS}
@@ -141,7 +142,7 @@ async def test_window_without_control_endpoint(bridge, quick_launch):
 # --- opening content and player commands ------------------------------------------------
 
 
-async def test_open_refusals_before_anything_moves(bridge):
+async def test_open_refusals_before_anything_moves(bridge, monkeypatch):
     b, _ = bridge
     b.stremio = SimpleNamespace(
         enabled=True, state={"ready": True}, refresh=AsyncMock(), content_types=["movie"], open=AsyncMock()
@@ -167,6 +168,7 @@ async def test_open_refusals_before_anything_moves(bridge):
         "unsupported",
     )
     await refused(b.open_content({**movie, "content_type": "series"}), "unsupported")
+    monkeypatch.setattr(server, "process", AsyncMock(return_value=""))  # `flatpak list`: nothing
     b.installed = set()
     await refused(b.open_content(movie), "not_installed")
     b.installed = {a.flatpak for a in APPS}
