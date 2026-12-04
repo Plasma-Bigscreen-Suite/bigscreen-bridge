@@ -266,8 +266,10 @@ not import the integration, whose package needs Home Assistant:
 `grep -L custom_components tests/test_*.py | xargs pytest -q`. Passing these tests does not prove
 compatibility with a particular HA host.
 Ignored `upstream/` checkouts are source audit references only. The application
-changes live on the `bigscreen-bridge` branch of each app repository listed in
-[config/repositories.json](config/repositories.json); `patches/` is an export of
+changes for Couchside and Stremio TV are on those repositories' main branches. For
+VacuumTube and Flimmer, whose upstreams are not ours, they live on the
+`bigscreen-bridge` branch of the repository listed in
+[config/repositories.json](config/repositories.json), and `patches/` is an export of
 those branches. Regenerate it with `python3 scripts/export-patches.py` (or verify it
 with `--check`) and never edit a patch by hand. Do not mistake source inspection or
 simulated protocol tests for live media playback validation.
