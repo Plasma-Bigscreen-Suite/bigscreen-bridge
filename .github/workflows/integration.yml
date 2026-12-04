@@ -23,11 +23,18 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
+      - name: Current Couchside release
+        id: couchside
+        run: |
+          sum=$(curl -fsSL --retry 3 https://github.com/shreyasajj/couchside/releases/latest/download/Couchside-x86_64.flatpak.sha256)
+          echo "sha=${sum%% *}" >> "$GITHUB_OUTPUT"
       - name: Flatpak cache
         uses: actions/cache@v5
         with:
           path: ${{ runner.temp }}/flatpak
-          key: flatpak-${{ github.run_id }}
+          # One entry per Couchside release, not per run; spike.sh still reinstalls the
+          # current bundle, so the cache only saves the runtimes' download.
+          key: flatpak-${{ steps.couchside.outputs.sha }}
           restore-keys: flatpak-
       - name: Virtual GPU devices for KWin
         run: |
