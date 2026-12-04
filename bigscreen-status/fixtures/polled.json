@@ -358,11 +358,52 @@
         "title": "Clair de Lune",
         "content_id": "b9319e804aa715fa850ae7e65a210a3bb1a9657a05235a278f88acdfdcddf3cd",
         "position": 96.0,
-        "duration": 302.0
+        "duration": 302.0,
+        "artist": "Claude Debussy",
+        "album": "Suite bergamasque",
+        "genre": "Classical"
       }
     }
   ],
   "paused_by_bridge": [],
+  "sendspin": {
+    "available": true,
+    "status": "connected",
+    "listening": true,
+    "port": 8937,
+    "music_assistant_connected": true,
+    "server_address": "192.0.2.20",
+    "pairing_code": null,
+    "pairing_error": null,
+    "server_name": null,
+    "player_id": "living-room",
+    "supervisor": null,
+    "last_log": "Starting Sendspin daemon: living-room",
+    "player": {
+      "state": "playing",
+      "media": {
+        "title": "Clair de Lune",
+        "content_id": "b9319e804aa715fa850ae7e65a210a3bb1a9657a05235a278f88acdfdcddf3cd",
+        "position": 96.0,
+        "duration": 302.0,
+        "artist": "Claude Debussy",
+        "album": "Suite bergamasque",
+        "genre": "Classical"
+      }
+    },
+    "stream_active": true,
+    "auto_pause": null
+  },
+  "now_playing": {
+    "app": "stremio",
+    "state": "playing",
+    "source": "app",
+    "title": "Game of Thrones",
+    "image_url": "https://images.metahub.space/poster/medium/tt0944947/img",
+    "position": 1834,
+    "duration": 3360,
+    "updated_at": "2026-11-17T16:41:59.400Z"
+  },
   "diagnostics": {
     "schema": 1,
     "generated_at": "2026-11-17T16:42:00.000Z",
@@ -502,6 +543,25 @@
         "superseded_by": "app:vacuumtube"
       }
     ],
+    "sendspin": {
+      "available": true,
+      "status": "connected",
+      "listening": true,
+      "port": 8937,
+      "music_assistant_connected": true,
+      "server_address": "192.0.2.20",
+      "pairing_code": null,
+      "pairing_error": null,
+      "server_name": null,
+      "player_id": "living-room",
+      "supervisor": null,
+      "last_log": "Starting Sendspin daemon: living-room",
+      "auto_pause": null,
+      "last_auto_pause": null,
+      "log": [
+        "Starting Sendspin daemon: living-room"
+      ]
+    },
     "commands": [
       {
         "id": "92043bae-64f7-5fc9-af09-60b2235a45ba",
@@ -550,7 +610,7 @@
     ],
     "warnings": [
       {
-        "at": "2026-11-18T07:39:00.589Z",
+        "at": "2026-12-04T07:47:39.639Z",
         "level": "INFO",
         "logger": "bigscreen_bridge.diagnostics",
         "message": "Stremio has not emitted StateChanged; polling every 2 s",

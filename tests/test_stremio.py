@@ -136,6 +136,9 @@ async def test_native_entity_metadata_flags_and_owner_switch(bridge):
         resume=True,
     )
     coordinator.data["active_app"] = "couchside"
+    # Still playing in the background: the main player stays on it.
+    assert active.supported_features & MediaPlayerEntityFeature.PAUSE
+    coordinator.data["now_playing"] = None  # once nothing plays, it follows the focused app
     assert not active.supported_features & MediaPlayerEntityFeature.PLAY
     assert app.supported_features & MediaPlayerEntityFeature.PLAY
     assert app.source == "Stremio TV" and app.source_list is None

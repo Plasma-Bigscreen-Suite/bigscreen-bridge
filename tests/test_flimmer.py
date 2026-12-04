@@ -118,6 +118,9 @@ async def test_native_entity_channel_metadata_and_paginated_browse(bridge):
     with pytest.raises(HomeAssistantError):
         await BigscreenPlayer(coordinator, "stremio").async_play_media("flimmer_channel", CHANNEL)
     coordinator.data["active_app"] = "couchside"
+    # Still playing in the background: the main player stays on it.
+    assert active.supported_features & MediaPlayerEntityFeature.PAUSE
+    coordinator.data["now_playing"] = None  # once nothing plays, it follows the focused app
     assert not active.supported_features & MediaPlayerEntityFeature.PAUSE
 
 

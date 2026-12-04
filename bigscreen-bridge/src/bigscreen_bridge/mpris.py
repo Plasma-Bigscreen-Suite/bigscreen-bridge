@@ -16,7 +16,14 @@ PLAYER = ROOT + ".Player"
 STATES = {"Playing": "playing", "Paused": "paused", "Stopped": "idle"}
 
 
-def media_state(props):
+def _text(value, limit=512):
+    """MPRIS text, or a list of names (artists, genres) joined; None when absent."""
+    if isinstance(value, list):
+        value = ", ".join(item for item in value if isinstance(item, str) and item)
+    return value[:limit] if isinstance(value, str) and value else None
+
+
+def media_state(props, rich=False):
     metadata = props.get("Metadata") or {}
     if not isinstance(metadata, dict):
         metadata = {}
@@ -36,7 +43,20 @@ def media_state(props):
     for key, value in [("position", props.get("Position")), ("duration", metadata.get("mpris:length"))]:
         if type(value) is int and value >= 0:
             result[key] = value / 1000000
-    # Generic MPRIS URLs can contain private files or provider credentials.
+    # Generic MPRIS URLs can contain private files or provider credentials. Sendspin's music
+    # metadata comes from Music Assistant, so its text and web artwork are kept.
+    if rich:
+        for key, field in (
+            ("artist", "xesam:artist"),
+            ("album", "xesam:album"),
+            ("album_artist", "xesam:albumArtist"),
+            ("genre", "xesam:genre"),
+        ):
+            if value := _text(metadata.get(field)):
+                result[key] = value
+        art = metadata.get("mpris:artUrl")
+        if isinstance(art, str) and art.startswith(("http://", "https://")) and len(art) <= 2048:
+            result["image_url"] = art
     return result
 
 
@@ -168,6 +188,10 @@ class MprisRegistry:
         identity = root.get("Identity", "")
         app = identify_app(root.get("DesktopEntry", ""), identity, pid)
         state = STATES.get(player.get("PlaybackStatus"), "unknown")
+        sendspin = identity == "Sendspin"
+        media = media_state(player, rich=sendspin)
+        if sendspin and state == "idle" and media["title"]:
+            state = "paused"  # Sendspin reports Stopped for a pause; a loaded track means paused
         capabilities = []
         if player.get("CanControl") is True:
             if state == "playing" and player.get("CanPause") is True:
@@ -190,7 +214,7 @@ class MprisRegistry:
             "available": True,
             "role": "music_assistant" if identity == "Sendspin" else "other",
             "capabilities": capabilities,
-            "media": media_state(player),
+            "media": media,
         }
 
     async def refresh(self):
@@ -224,6 +248,22 @@ class MprisRegistry:
                 hook.dirty = True
                 hook.on_change()
         return list(players.values())
+
+    async def pause_music(self, key):
+        """Pause Sendspin, the one command the bridge sends it: Sendspin passes it to Music
+        Assistant as a group pause, so Music Assistant still owns playback."""
+        record = self.players.get(key)
+        if not record or record.get("role") != "music_assistant":
+            raise BridgeError("not_ready", "Sendspin's player is unavailable")
+        fresh = await self._read(record["bus_name"])
+        if not fresh or fresh["id"] != key:
+            raise BridgeError("not_ready", "Sendspin's player changed")
+        if fresh["state"] != "playing":
+            return {"changed": False, "state": fresh["state"]}
+        if "pause" not in fresh["capabilities"]:
+            raise BridgeError("unsupported", "Sendspin does not offer pause right now")
+        await call(self.bus, fresh["bus_name"], PATH, PLAYER, "Pause")
+        return {"changed": True}
 
     async def control(self, key, command):
         # Re-read actual status before issuing an idempotent operation; never toggle.

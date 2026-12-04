@@ -21,6 +21,7 @@ from dbus_next.aio import MessageBus
 
 from .adapters import APPS, BridgeError
 from .audio import AudioManager
+from .autopause import MusicAutoPause
 from .config import load_config
 from .couchside import KINDS, CouchsideHook, validate_content
 from .deep_links import parse_uri
@@ -34,8 +35,10 @@ from .lights import Lights
 from .mpris import MprisRegistry
 from .mqtt import MqttLink
 from .mqtt import settings as mqtt_settings
+from .now_playing import choose as choose_now_playing
 from .pairing import Pairing
 from .power import PowerManager
+from .sendspin import SendspinMonitor
 from .sessions import SessionController
 from .status import PATH as STATUS_PATH
 from .status import PairingInterface, StatusInterface, StatusSignal
@@ -120,6 +123,11 @@ def significant(snapshot):
     for entry in snapshot.get("apps", []) + snapshot.get("sessions", []):
         if isinstance(entry.get("media"), dict):
             entry["media"] = _steady(entry["media"])
+    if isinstance(snapshot.get("now_playing"), dict):
+        snapshot["now_playing"] = _steady(snapshot["now_playing"])
+    player = (snapshot.get("sendspin") or {}).get("player")
+    if isinstance(player, dict) and isinstance(player.get("media"), dict):
+        player["media"] = _steady(player["media"])
     return snapshot
 
 
@@ -181,6 +189,8 @@ class Bridge:
         self.audio = None
         self.lights = None
         self.sessions = None
+        self.sendspin = None
+        self.auto_pause = None
 
     def hook(self, app_id, enabled=True):
         hook = getattr(self, app_id, None) if app_id in ADAPTERS else None
@@ -253,7 +263,45 @@ class Bridge:
         if self.sessions:
             snapshot["sessions"] = list(self.sessions.players.values())
             snapshot["paused_by_bridge"] = list(self.sessions.receipts)
+        if self.sendspin and (self.sendspin.state.get("available") or self._couchside_installed()):
+            streams = (self.audio.state.get("streams") if self.audio else None) or []
+            ours = [row for row in streams if row.get("role") == "sendspin"]
+            snapshot["sendspin"] = {
+                **self.sendspin.state,
+                "player": self.sendspin_player(),
+                "stream_active": any(row.get("stream_active") for row in ours) if self.audio else None,
+                "auto_pause": self.auto_pause.enabled if self.auto_pause else None,
+            }
+        snapshot["now_playing"] = choose_now_playing(snapshot)
         return copy.deepcopy(snapshot)
+
+    def _couchside_installed(self):
+        return any(app.id == "couchside" and app.flatpak in self.installed for app in APPS)
+
+    async def check_auto_pause(self):
+        """Pause Sendspin when another player has just started; True when it tried."""
+        if not self.auto_pause or not self.sessions:
+            return False
+        player = self.sendspin_player()
+        app = self.auto_pause.due(self.snapshot(), player and player["state"])
+        if not app:
+            return False
+        key = next(k for k, p in self.sessions.players.items() if p.get("role") == "music_assistant")
+        try:
+            async with self.sessions.lock:
+                await self.sessions.mpris.pause_music(key)
+        except BridgeError as exc:
+            self.auto_pause.record(app, exc)
+        else:
+            self.auto_pause.record(app)
+        self.diagnostics.changed()
+        return True
+
+    def sendspin_player(self):
+        """Sendspin's MPRIS player (state and music metadata), or None while it has none."""
+        players = self.sessions.players.values() if self.sessions else ()
+        player = next((p for p in players if p.get("role") == "music_assistant"), None)
+        return {"state": player.get("state"), "media": player.get("media", {})} if player else None
 
     def status(self):
         """The token-free local read: what clients are sent, plus the bridge's own diagnostics."""
@@ -474,6 +522,14 @@ class Bridge:
             result = await self.lights.execute(
                 command, {k: v for k, v in request.items() if k not in ("id", "command")}
             )
+            await self.notify()
+            return result
+        if command == "set_music_auto_pause":
+            if request.keys() - {"id", "command", "enabled"}:
+                raise BridgeError("invalid_request", "Unexpected command arguments")
+            if not self.auto_pause:
+                raise BridgeError("unsupported", "Music auto-pause is unavailable")
+            result = self.auto_pause.set(request.get("enabled"))
             await self.notify()
             return result
         if command == "diagnostics":
@@ -724,6 +780,10 @@ async def serve(config_path, diagnostics=None):
         bridge.power = PowerManager(wm.bus, system_bus, config.get("power", {}), changed=changed)
         bridge.audio = AudioManager()
         bridge.lights = Lights(config, wm.bus, system_bus, user=getpass.getuser())
+        bridge.sendspin = SendspinMonitor()
+        bridge.auto_pause = MusicAutoPause(
+            Path(config_path).parent / "sendspin.json", config.get("pause_music_for_video", True)
+        )
         mpris = MprisRegistry(wm.bus)
         bridge.sessions = SessionController(bridge, mpris)
         mpris.changed = bridge.sessions.transition
@@ -754,7 +814,12 @@ async def serve(config_path, diagnostics=None):
                     # Display, logind and PipeWire state need subprocesses; keep them off the fast path.
                     slow_at = now + SLOW_POLL
                     # Apps installed or removed while the bridge runs.
-                    jobs += [bridge.power.refresh(), bridge.audio.refresh(), bridge.refresh_installed()]
+                    jobs += [
+                        bridge.power.refresh(),
+                        bridge.audio.refresh(),
+                        bridge.refresh_installed(),
+                        bridge.sendspin.refresh(),
+                    ]
                 if now >= lights_at:
                     lights_at = now + LIGHTS_POLL
                     jobs.append(bridge.lights.refresh())
@@ -765,6 +830,11 @@ async def serve(config_path, diagnostics=None):
                         type(failure).__name__,
                         getattr(failure, "code", "unexpected"),
                     )
+                try:
+                    if await bridge.check_auto_pause():
+                        wake.set()  # read the paused state at once
+                except Exception as exc:  # never let the pause stop state updates
+                    LOG.warning("Music auto-pause failed: %s", type(exc).__name__)
                 if previous != significant(bridge.snapshot()):
                     await bridge.notify()
                 with contextlib.suppress(TimeoutError):

@@ -7,10 +7,11 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from bigscreen_bridge.adapters import BridgeError
+from bigscreen_bridge.adapters import APPS, BridgeError
 from bigscreen_bridge.couchside import CouchsideHook
 from bigscreen_bridge.diagnostics import Recorder
 from bigscreen_bridge.flimmer import FlimmerHook
+from bigscreen_bridge.sendspin import SendspinMonitor
 from bigscreen_bridge.server import Bridge
 from bigscreen_bridge.stremio import StremioHook
 from bigscreen_bridge.vacuumtube import VacuumTubeHook
@@ -30,6 +31,8 @@ def reference():
     bridge.vacuumtube = VacuumTubeHook(True)
     bridge.power, bridge.audio = SimpleNamespace(state={}), SimpleNamespace(state={})
     bridge.lights = SimpleNamespace(state={"ledfx": {}, "hyperhdr": {}}, enabled=True)
+    bridge.sendspin = SendspinMonitor(root="/nonexistent", proc="/nonexistent")
+    bridge.installed = {app.flatpak for app in APPS}
     player = {
         "bus_name": "org.mpris.MediaPlayer2.x",
         "name": "X",
@@ -81,7 +84,7 @@ def test_fixture_matches_the_real_bridge(entry):
     # Within diagnostics, nothing the real module does not produce, and every section it does.
     assert keys(diagnostics) <= keys(DIAGNOSTICS)
     assert set(diagnostics) == set(DIAGNOSTICS)
-    for section in ("service", "websocket", "discovery", "mqtt", "kwin", "pairing"):
+    for section in ("service", "websocket", "discovery", "mqtt", "kwin", "pairing", "sendspin"):
         assert set(diagnostics[section]) == set(DIAGNOSTICS[section])
     assert set(diagnostics["hooks"]) == set(DIAGNOSTICS["hooks"])
     for app, hook in diagnostics["hooks"].items():

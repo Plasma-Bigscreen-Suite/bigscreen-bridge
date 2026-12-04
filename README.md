@@ -142,6 +142,11 @@ Run live smoke tests with the private token read locally, never printed:
 The focus test restores the initial app if it belongs to the four target apps.
 If another app initially has focus, the last tested target remains focused.
 
+`scripts/smoke-music-autopause.py` checks that Sendspin's music pauses when another
+player starts (switch on) and keeps playing when the switch is off, then restores
+both. It needs a track loaded in Sendspin. `--player vlc` uses a silent file in VLC;
+the default opens a YouTube video in VacuumTube.
+
 Uninstall the bridge without touching app data:
 
 ```sh
