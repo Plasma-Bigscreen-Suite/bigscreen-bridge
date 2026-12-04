@@ -127,10 +127,10 @@ index 0000000..2926af6
 +export playlists/subscriptions, or add YouTube library browsing.
 diff --git a/flatpak/install-bridge.sh b/flatpak/install-bridge.sh
 new file mode 100755
-index 0000000..83cebe8
+index 0000000..2d26980
 --- /dev/null
 +++ b/flatpak/install-bridge.sh
-@@ -0,0 +1,31 @@
+@@ -0,0 +1,37 @@
 +#!/bin/sh
 +# User-only development installation. The system Flatpak remains available for rollback.
 +set -eu
@@ -139,9 +139,15 @@ index 0000000..83cebe8
 +stage_root="$HOME/.cache/vacuumtube-bridge-build"
 +remote=bigscreen-vacuumtube
 +mkdir -p "$stage_root"
-+if [ ! -f "$stage_root/app/metadata" ]; then
-+    flatpak info --show-commit "$app_id" > "$stage_root/base-commit"
-+    flatpak build-init --base="$app_id" --base-version=stable "$stage_root/app" "$app_id" org.freedesktop.Sdk org.freedesktop.Platform 26.08
++# Build on the system (Flathub) install: the user install is this build itself. When
++# Flathub updates the app, start again from the new files.
++base_commit=$(flatpak info --system --show-commit "$app_id")
++if [ ! -f "$stage_root/app/metadata" ] || [ "$(cat "$stage_root/base-commit" 2>/dev/null)" != "$base_commit" ]; then
++    rm -rf "$stage_root/app"
++    flatpak build-init "$stage_root/app" "$app_id" org.freedesktop.Sdk org.freedesktop.Platform 26.08
++    cp -a "$(flatpak info --system --show-location "$app_id")/files/." "$stage_root/app/files/"
++    chmod -R u+w "$stage_root/app/files"
++    printf '%s\n' "$base_commit" > "$stage_root/base-commit"
 +fi
 +cp "$archive" "$stage_root/app/files/bin/vacuumtube/resources/app.asar"
 +if ! grep -q '^command=startvacuumtube$' "$stage_root/app/metadata"; then
@@ -871,12 +877,12 @@ index 0000000..01cbb84
 +
 +module.exports = {start, setNavigation, setVolumeController}
 diff --git a/src/preload/util/resolveCommandModifiers.js b/src/preload/util/resolveCommandModifiers.js
-index 09b0fef..1884a19 100644
+index bda6407..7859e86 100644
 --- a/src/preload/util/resolveCommandModifiers.js
 +++ b/src/preload/util/resolveCommandModifiers.js
 @@ -51,6 +51,13 @@ module.exports = {
-             .then(() => globalResolveCommand(command))
-         }
+         functions.waitForCondition(() => globalResolveCommand)
+         .then(() => globalResolveCommand(command))
      },
 +    // Fixed local controls can report readiness instead of silently queuing forever.
 +    tryResolveCommand: (command) => {
@@ -888,6 +894,7 @@ index 09b0fef..1884a19 100644
      addInputModifier,
      addOutputModifier
  }
+\ No newline at end of file
 diff --git a/test/bridge-control.test.js b/test/bridge-control.test.js
 new file mode 100644
 index 0000000..2a8fcb6
