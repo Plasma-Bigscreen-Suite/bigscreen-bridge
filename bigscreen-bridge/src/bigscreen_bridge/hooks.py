@@ -268,6 +268,8 @@ class SocketHook(Hook):
     """One bounded JSON line per connection on a user-private Unix socket."""
 
     socket_name = ""
+    # A socket that takes a request and never answers is an endpoint that isn't ready.
+    timeout_code = "not_ready"
 
     def __init__(self, enabled=False, socket_path=None):
         super().__init__(enabled)

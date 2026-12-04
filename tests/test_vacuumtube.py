@@ -154,6 +154,30 @@ async def test_private_socket_round_trip_and_metadata():
         directory.cleanup()
 
 
+async def test_a_socket_that_never_answers_is_not_ready():
+    directory = tempfile.TemporaryDirectory(prefix="vt-", dir="/tmp")
+    socket_path = Path(directory.name) / "vacuumtube.sock"
+    hung = asyncio.Event()
+
+    async def serve(reader, writer):
+        await reader.readline()
+        await hung.wait()  # takes the request, never replies
+
+    server = await asyncio.start_unix_server(serve, path=socket_path)
+    socket_path.chmod(0o600)
+    try:
+        native = VacuumTubeHook(socket_path=socket_path)
+        native.timeout = 0.1
+        with pytest.raises(BridgeError) as refused:
+            await native.request("get_state")
+        assert refused.value.code == "not_ready"
+    finally:
+        hung.set()
+        server.close()
+        await server.wait_closed()
+        directory.cleanup()
+
+
 async def test_missing_and_symlink_socket_are_unavailable(tmp_path):
     tmp_path.chmod(0o700)
     native = VacuumTubeHook(socket_path=tmp_path / "missing.sock")
