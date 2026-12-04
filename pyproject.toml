@@ -16,7 +16,7 @@ ha-test = [
     "homeassistant==2026.11.2; python_version >= '3.14'",
     "home-assistant-frontend==20261028.6; python_version >= '3.14'",
 ]
-test = ["pytest>=8", "pytest-asyncio>=0.24", "pytest-aiohttp>=1.0", "pytest-cov>=6", "ruff==0.17.5"]
+test = ["pytest>=8", "pytest-asyncio>=0.24", "pytest-aiohttp>=1.0", "pytest-cov>=6", "ruff==0.17.6"]
 
 [project.scripts]
 bigscreen-bridge = "bigscreen_bridge.server:main"
