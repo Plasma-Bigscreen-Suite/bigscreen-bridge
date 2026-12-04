@@ -7,6 +7,7 @@ not answer the way the protocol says.
 
 import asyncio
 import importlib.util
+import os
 from pathlib import Path
 
 import aiohttp
@@ -15,7 +16,8 @@ from aiohttp import web
 
 spec = importlib.util.spec_from_file_location(
     "ha_client_under_test",
-    Path(__file__).parents[2] / "ha-bigscreen-bridge/custom_components/bigscreen_bridge/client.py",
+    Path(os.environ.get("BIGSCREEN_INTEGRATION", Path(__file__).resolve().parents[2] / "ha-bigscreen-bridge"))
+    / "custom_components/bigscreen_bridge/client.py",
 )
 client_module = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(client_module)
