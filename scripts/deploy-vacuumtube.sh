@@ -7,7 +7,7 @@ tv_host="${BIGSCREEN_TV:-mediac@192.168.30.153}"
 source_root=$(CDPATH='' cd -- "$source_root" && pwd)
 local_stage=$(mktemp -d "${TMPDIR:-/tmp}/bigscreen-vacuumtube-XXXXXX")
 trap 'rm -rf "$local_stage"' EXIT HUP INT TERM
-baseline_root=$(ssh "$tv_host" 'flatpak info --show-location rocks.shy.VacuumTube')
+baseline_root=$(ssh "$tv_host" 'flatpak info --system --show-location rocks.shy.VacuumTube')  # Flathub's, not this build
 scp -q "$tv_host:$baseline_root/files/bin/vacuumtube/resources/app.asar" "$local_stage/installed.asar"
 if [ ! -x "$source_root/node_modules/.bin/asar" ]; then
     (cd "$source_root" && npm ci --ignore-scripts)

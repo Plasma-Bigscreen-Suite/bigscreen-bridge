@@ -4,16 +4,12 @@
     "couchside": {
       "path": "/Users/shre/Documents/projects/.pr-worktrees/couchside-bridge",
       "repository": "https://github.com/shreyasajj/couchside",
-      "development_branch": "bigscreen-bridge",
-      "base_revision": "722e614",
-      "patch": "patches/couchside/0001-ui-control.patch"
+      "development_branch": "main"
     },
     "stremio": {
       "path": "/Users/shre/Documents/projects/stremio-tv",
       "repository": "https://github.com/shreyasajj/stremio-tv",
-      "development_branch": "bigscreen-bridge",
-      "base_revision": "605547b575ba2c20f791e96f8089ae7ff19a076d",
-      "patch": "patches/stremio-tv/0001-native-control.patch"
+      "development_branch": "main"
     },
     "flimmer": {
       "path": "/Users/shre/Documents/projects/plasma-tv",
@@ -28,7 +24,7 @@
       "repository": "https://github.com/shreyasajj/VacuumTube",
       "upstream": "https://github.com/shy1132/VacuumTube",
       "development_branch": "bigscreen-bridge",
-      "base_revision": "0c7df3a1e2411b430e416a0b8f3c872bb1f8fb4d",
+      "base_revision": "8f1ceab66da7cecf2077610ab2d2cb4d88224bf1",
       "patch": "patches/vacuumtube/0001-private-bigscreen-leanback-control.patch"
     }
   }
