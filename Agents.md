@@ -163,3 +163,16 @@ Account for Flatpak sandbox restrictions and required D-Bus permissions.
 For every stage, specify which repository files need modification and which capabilities have been verified.
 
 Start by producing a repository-by-repository implementation map. Do not invent existing APIs or claim that unimplemented features already work.
+## Repository rules
+
+CI comes from https://github.com/shreyasajj/ci (`.github/workflows/ci.yml`); the required check
+is `report / CI passed`, and every push to `main` that passes it is released.
+
+- Use conventional commit messages (`feat:`, `fix:`, `docs:` ...); they drive releases.
+- Never mention Claude, Claude Code or Anthropic in commits, pull requests, code or docs. Do not add
+  `Co-Authored-By` lines or "Generated with" lines.
+- Third-party actions are pinned to a full commit SHA and run on node24.
+- Every dependency CI installs is pinned, indirect ones included: lock files (`package-lock.json`,
+  pip-compile output with hashes, Gradle versions), never a bare `pip install <name>` or a `>=`
+  range at install time. New releases arrive only through Dependabot, after its 7-day cooldown.
+- Reporting stays read-only: report jobs read and comment, they never change the repository.

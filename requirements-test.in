@@ -1,0 +1,11 @@
+# Everything CI installs on Python 3.12 (the TV's Python): the bridge's runtime dependencies,
+# MQTT and the test tools. Keep in step with pyproject.toml. Locked with hashes in
+# requirements-test.txt; see the README.
+aiohttp>=3.11,<4
+dbus-next==0.2.3
+aiomqtt>=2.3,<3
+pytest>=8
+pytest-asyncio>=0.24
+pytest-aiohttp>=1.0
+pytest-cov>=6
+ruff==0.17.5

@@ -1,0 +1,6 @@
+# What CI installs on Python 3.14 to also run the Home Assistant tests (here and in
+# ha-bigscreen-bridge's CI). Keep in step with pyproject.toml's ha-test extra. Locked with hashes
+# in requirements-test-ha.txt.
+-r requirements-test.in
+homeassistant==2026.11.2
+home-assistant-frontend==20261028.6

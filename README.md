@@ -89,8 +89,8 @@ healthy it links `venv` back to the previous version and restarts that. Settings
 "update": {"channel": "stable", "auto": true}
 ```
 
-`"channel": "prerelease"` also takes pre-releases, which is where Dependabot
-security fixes appear first. `"auto": false` only reports.
+`"channel": "prerelease"` also takes pre-releases (only older `rc` releases exist;
+every release is now a stable one). `"auto": false` only reports.
 
 ```sh
 ~/.local/share/bigscreen-bridge/venv/bin/bigscreen-bridge-update --check   # what it would do
@@ -100,12 +100,25 @@ journalctl --user -u bigscreen-bridge-update                              # what
 
 ### Releases
 
-Pushing a tag `vX.Y.Z` that matches `pyproject.toml`'s version runs CI and publishes
-a GitHub release with `bigscreen-bridge-X.Y.Z.tar.gz`, `install.sh` and `SHA256SUMS`
-(a tag such as `v0.3.1rc1` makes a pre-release). When CI passes on a Dependabot
-security update, it is merged and released as the next `rc` pre-release
-automatically; TVs on the `prerelease` channel pick it up that night. GitHub Actions
-bumps from Dependabot are left open for review.
+CI comes from [shreyasajj/ci](https://github.com/shreyasajj/ci). Every push to `main`
+that passes CI (`report / CI passed`) is released as the next `vX.Y.Z`, computed from
+the commit messages since the last tag (`feat:` minor, `feat!:` major, anything else
+patch), with `bigscreen-bridge-X.Y.Z.tar.gz`, `install.sh` and `SHA256SUMS` attached.
+The version is stamped into the archive only; `pyproject.toml`'s version is not
+bumped by hand. Dependabot updates, security fixes included, merge themselves once
+CI passes and so are released the same way.
+
+Lock files: CI installs only `requirements-test.txt` (Python 3.12) and
+`requirements-test-ha.txt` (Python 3.14, also used by the integration's CI), compiled
+with hashes for Linux from the `.in` files; Dependabot keeps them up to date. After
+changing an `.in` file:
+
+```sh
+uv pip compile --python-version 3.12 --python-platform x86_64-manylinux_2_28 --generate-hashes \
+  --strip-extras -o requirements-test.txt requirements-test.in
+uv pip compile --python-version 3.14.2 --python-platform x86_64-manylinux_2_28 --generate-hashes \
+  --strip-extras -o requirements-test-ha.txt requirements-test-ha.in
+```
 
 ### Pairing
 
