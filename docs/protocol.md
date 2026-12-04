@@ -139,8 +139,60 @@ the control endpoint is also checked to distinguish a closing UI window from a
 usable instance. A request waits for UI and, when needed, MA readiness.
 
 `view` is the latest bridge-acknowledged navigation, not a mirror of later manual
-remote navigation. Music library browsing and media metadata mirroring remain
-separate future work. Other applications still reject media content requests.
+remote navigation. Other applications still reject media content requests.
+
+### Sendspin status and now playing
+
+The bridge reads Sendspin without the Couchside UI (`bigscreen_bridge/sendspin.py`),
+every 10 s: `sendspin_port` from Couchside's `settings.json` (default 8937, nothing
+else from that file), `/proc/net/tcp` and `tcp6` for a listening socket and
+established connections on that port, and the last 64 KiB of
+`~/.var/app/io.github.shreyasajj.Couchside/.local/state/couchside/sendspin.log`, plus
+Couchside's `sendspin.status` beside it. From the log: `Starting Sendspin daemon: <id>`
+(the client ID, which is Music Assistant's player ID for this TV), the pairing lines
+Couchside itself parses, and `Admitted server '<name>'`, which ends a pending code.
+While Couchside is installed (or Sendspin is found), the snapshot carries:
+
+```json
+"sendspin": {"available", "status", "listening", "port", "music_assistant_connected",
+             "server_address", "server_name", "player_id", "pairing_code", "pairing_error",
+             "supervisor": {"state", "exit_code"} | null, "last_log",
+             "player": {"state", "media"} | null, "stream_active": true | false | null,
+             "auto_pause": true | false | null}
+```
+
+`status` is `not_running` (nothing listens on the port), `pairing_failed`,
+`pairing_required` (a code was logged since the daemon started and no server was
+admitted after it), `connected` (Music Assistant has a connection open) or
+`waiting_for_server`. `player` is Sendspin's MPRIS player; for it alone `media` also
+keeps `artist`, `album`, `album_artist`, `genre` and an `http(s)` `image_url` when they
+are sent (Sendspin 9 sends title, artist, album and length only). Sendspin reports
+`Stopped` for a pause, so with a track loaded its state is `paused`.
+`stream_active` is its PipeWire stream. The bridge logs when Sendspin starts or
+stops listening and when Music Assistant connects or disconnects.
+
+**Pausing music for video.** When a player other than Couchside's *starts* playing
+(a native app, or any MPRIS player) while Sendspin plays, the bridge calls MPRIS
+`Pause` on Sendspin, which sends Music Assistant a group pause. It is the only command
+the bridge sends Sendspin. Nothing resumes the music; music resumed by hand during a
+video is left alone, and what plays at bridge start-up is not acted on. It is on by
+default (`"pause_music_for_video": false` in `config.json` turns the default off) and
+is changed with
+
+```json
+{"id": "uuid", "command": "set_music_auto_pause", "enabled": false}
+```
+
+which returns `{"enabled", "changed"}` and is kept in `sendspin.json` (0600) next to
+the config. Diagnostics add `auto_pause` and `last_auto_pause: {"at", "app", "ok",
+"error"}` to their `sendspin` section; the bridge logs every automatic pause. `app` is the app, else the MPRIS player's name.
+
+Every snapshot also has `now_playing`: `{app, state, source: "app" | "mpris", title,
+image_url, artist?, album?, album_artist?, genre?, position?, duration?,
+updated_at?}` or `null`. It is the focused app when that is playing (or buffering),
+else any playing app or MPRIS player, else the focused app when paused. `app` is
+`null` for an MPRIS player the bridge cannot name. Position alone changing does not
+push a new snapshot.
 
 ## Stremio extension (implemented phase 6)
 
@@ -285,6 +337,7 @@ log line. Times are UTC ISO 8601 with milliseconds and `Z`; compute ages against
                      "last_signal_at", "last_read_at", "last_read_ok", "consecutive_failures",
                      "last_error": {"code", "message", "at"} | null}},
  "mpris":    [{"bus_name", "identity", "desktop", "app", "state", "role", "superseded_by"}],
+ "sendspin": {<snapshot.sendspin without player and stream_active>, "log": ["<line>", …]} | null,
  "commands": [{"id", "command", "app", "transport", "started_at", "finished_at", "ok",
                "error_code", "duration_ms"}],
  "warnings": [{"at", "level", "logger", "message", "count"}]}
@@ -306,8 +359,13 @@ log line. Times are UTC ISO 8601 with milliseconds and `Z`; compute ages against
 - `warnings` keeps the last 50 distinct `bigscreen_bridge.*` log messages at INFO
   and above, with repeats folded into `count`.
 
+- `sendspin.log` is the last 20 lines of Sendspin's daemon log (each at most 300
+  characters, with protected values replaced by `***`), the one place an
+  application's own text is passed on, so Sendspin can be debugged from Home
+  Assistant.
+
 Never included: the token, MQTT credentials, content IDs, URIs, search text, volume
-levels, window captions or application payloads. Error messages are the bridge's
+levels, window captions or other application payloads. Error messages are the bridge's
 own fixed strings; when an app reports an error only its code is kept (or `error`
 if the code is not a plain identifier), with the message "`<App>` reported an error".
 

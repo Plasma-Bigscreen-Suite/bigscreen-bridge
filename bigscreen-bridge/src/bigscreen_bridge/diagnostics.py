@@ -57,6 +57,7 @@ COMMANDS = frozenset(
         "mute",
         "unmute",
         "set_volume",
+        "set_music_auto_pause",
         "ledfx_pause",
         "ledfx_light",
         "ledfx_scene",
@@ -508,6 +509,22 @@ class Recorder:
             )
         return sorted(rows, key=lambda row: str(row["bus_name"]))
 
+    def _sendspin(self, bridge):
+        monitor = getattr(bridge, "sendspin", None)
+        if monitor is None:
+            return None
+        state = dict(monitor.state)
+        for key in ("last_log", "pairing_error"):
+            if state.get(key):
+                state[key] = self.scrub(state[key])
+        pause = getattr(bridge, "auto_pause", None)
+        return {
+            **state,
+            "auto_pause": pause.enabled if pause else None,
+            "last_auto_pause": dict(pause.last) if pause and pause.last else None,
+            "log": [self.scrub(line) for line in monitor.lines],
+        }
+
     def to_dict(self, bridge):
         ready = bridge.wm.ready.is_set()
         hooks = {}
@@ -536,6 +553,7 @@ class Recorder:
                 }
             ),
             "mpris": self._mpris(bridge),
+            "sendspin": self._sendspin(bridge),
             "commands": [
                 {k: v for k, v in entry.items() if not k.startswith("_")} for entry in self.commands
             ],

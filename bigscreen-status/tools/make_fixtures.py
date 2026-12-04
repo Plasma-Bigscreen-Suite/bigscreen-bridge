@@ -18,6 +18,7 @@ from pathlib import Path
 import sys
 import logging
 import os
+import tempfile
 import uuid
 from types import SimpleNamespace
 
@@ -34,6 +35,7 @@ from bigscreen_bridge.flimmer import FlimmerHook  # noqa: E402
 from bigscreen_bridge.mpris import media_state  # noqa: E402
 from bigscreen_bridge.mqtt import settings as mqtt_settings  # noqa: E402
 from bigscreen_bridge.pairing import Pairing  # noqa: E402
+from bigscreen_bridge.sendspin import SendspinMonitor  # noqa: E402
 from bigscreen_bridge.server import Bridge  # noqa: E402
 from bigscreen_bridge.stremio import StremioHook  # noqa: E402
 from bigscreen_bridge.vacuumtube import VacuumTubeHook  # noqa: E402
@@ -119,11 +121,35 @@ def flimmer_state(loading=False, state="playing"):
 def sendspin(state="playing"):
     props = {"PlaybackStatus": state.capitalize(), "Position": 96_000_000,
              "Metadata": {"xesam:title": "Clair de Lune", "mpris:trackid": "/sendspin/track/42",
-                          "mpris:length": 302_000_000}}
+                          "mpris:length": 302_000_000, "xesam:artist": ["Claude Debussy"],
+                          "xesam:album": "Suite bergamasque", "xesam:genre": ["Classical"]}}
     return {"id": "mpris::1.41", "bus_name": "org.mpris.MediaPlayer2.Sendspin", "owner": ":1.41", "pid": 2210,
             "app": "couchside", "name": "Sendspin", "desktop": "org.sendspin.cli",
             "state": state if state != "stopped" else "idle", "available": True, "role": "music_assistant",
-            "capabilities": [], "media": media_state(props)}
+            "capabilities": [], "media": media_state(props, rich=True)}
+
+
+# Sendspin as the bridge reads it: /proc/net/tcp with the daemon listening on 8937 and one
+# connection from Music Assistant (192.0.2.20, a documentation address), and its daemon log.
+PROC_TCP = """  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode
+   0: 00000000:22E9 00000000:0000 0A 00000000:00000000 00:00000000 00000000  1000        0 41001
+   1: 0B02000A:22E9 140200C0:D3A4 01 00000000:00000000 00:00000000 00000000  1000        0 41002
+"""
+# Only the line format Couchside parses (sendspin 9.1.0); other daemon lines vary by version.
+SENDSPIN_LOG = "Starting Sendspin daemon: living-room\n"
+
+
+def sendspin_monitor(listening=True):
+    """The real SendspinMonitor over files laid out as on the TV."""
+    root = Path(tempfile.mkdtemp())
+    (root / "proc/net").mkdir(parents=True)
+    (root / "proc/net/tcp").write_text(PROC_TCP if listening else PROC_TCP.splitlines()[0] + "\n")
+    log = root / "app/.local/state/couchside/sendspin.log"
+    log.parent.mkdir(parents=True)
+    log.write_text(SENDSPIN_LOG)
+    monitor = SendspinMonitor(root=root / "app", proc=root / "proc")
+    asyncio.run(monitor.refresh())
+    return monitor
 
 
 def chromium(state="paused"):
@@ -216,6 +242,7 @@ class World:
         bridge.power = SimpleNamespace(state=power)
         bridge.audio = SimpleNamespace(state=audio)
         bridge.lights = SimpleNamespace(state=copy.deepcopy(LIGHTS), enabled=True)
+        bridge.sendspin = sendspin_monitor()
         # SessionController.refresh: native hooks first, then the MPRIS players they do not own.
         players, native = {}, set()
         for app in ("stremio", "flimmer", "vacuumtube"):

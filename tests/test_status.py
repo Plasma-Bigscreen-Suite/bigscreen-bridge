@@ -29,6 +29,7 @@ async def test_diagnostics_command_over_websocket(bridge, recorder):
             "pairing",
             "hooks",
             "mpris",
+            "sendspin",
             "commands",
             "warnings",
         }

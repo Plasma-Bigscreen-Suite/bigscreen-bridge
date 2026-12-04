@@ -358,11 +358,54 @@
         "title": "Clair de Lune",
         "content_id": "b9319e804aa715fa850ae7e65a210a3bb1a9657a05235a278f88acdfdcddf3cd",
         "position": 96.0,
-        "duration": 302.0
+        "duration": 302.0,
+        "artist": "Claude Debussy",
+        "album": "Suite bergamasque",
+        "genre": "Classical"
       }
     }
   ],
   "paused_by_bridge": [],
+  "sendspin": {
+    "available": true,
+    "status": "connected",
+    "listening": true,
+    "port": 8937,
+    "music_assistant_connected": true,
+    "server_address": "192.0.2.20",
+    "pairing_code": null,
+    "pairing_error": null,
+    "server_name": null,
+    "player_id": "living-room",
+    "supervisor": null,
+    "last_log": "Starting Sendspin daemon: living-room",
+    "player": {
+      "state": "playing",
+      "media": {
+        "title": "Clair de Lune",
+        "content_id": "b9319e804aa715fa850ae7e65a210a3bb1a9657a05235a278f88acdfdcddf3cd",
+        "position": 96.0,
+        "duration": 302.0,
+        "artist": "Claude Debussy",
+        "album": "Suite bergamasque",
+        "genre": "Classical"
+      }
+    },
+    "stream_active": true,
+    "auto_pause": null
+  },
+  "now_playing": {
+    "app": "couchside",
+    "state": "playing",
+    "source": "mpris",
+    "title": "Clair de Lune",
+    "image_url": null,
+    "artist": "Claude Debussy",
+    "album": "Suite bergamasque",
+    "genre": "Classical",
+    "position": 96.0,
+    "duration": 302.0
+  },
   "diagnostics": {
     "schema": 1,
     "generated_at": "2026-11-17T16:42:00.000Z",
@@ -510,6 +553,25 @@
         "superseded_by": "app:vacuumtube"
       }
     ],
+    "sendspin": {
+      "available": true,
+      "status": "connected",
+      "listening": true,
+      "port": 8937,
+      "music_assistant_connected": true,
+      "server_address": "192.0.2.20",
+      "pairing_code": null,
+      "pairing_error": null,
+      "server_name": null,
+      "player_id": "living-room",
+      "supervisor": null,
+      "last_log": "Starting Sendspin daemon: living-room",
+      "auto_pause": null,
+      "last_auto_pause": null,
+      "log": [
+        "Starting Sendspin daemon: living-room"
+      ]
+    },
     "commands": [
       {
         "id": "60385180-7dce-519b-af56-7dd7891c1f2f",
@@ -613,7 +675,7 @@
     ],
     "warnings": [
       {
-        "at": "2026-11-18T07:39:01.368Z",
+        "at": "2026-12-04T07:47:40.630Z",
         "level": "WARNING",
         "logger": "bigscreen_bridge.diagnostics",
         "message": "5 failed commands from one websocket client in 15 s",
