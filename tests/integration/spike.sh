@@ -65,7 +65,13 @@ as_tv 'flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/
 # objects, which Pages rate-limits for CI runners.)
 bundle=https://github.com/shreyasajj/couchside/releases/latest/download/Couchside-x86_64.flatpak
 # Always the current release: a cached copy only saves its runtimes' download.
-as_tv "curl -fsSL --retry 3 -o /tmp/couchside.flatpak $bundle && curl -fsSL --retry 3 $bundle.sha256 | sed 's|  .*|  /tmp/couchside.flatpak|' | sha256sum -c - && flatpak install --user -y --noninteractive --reinstall --bundle /tmp/couchside.flatpak"
+# (`--reinstall` doesn't apply to bundles, so the cached app is removed first;
+# its runtimes stay.)
+as_tv "curl -fsSL --retry 3 -o /tmp/couchside.flatpak $bundle && curl -fsSL --retry 3 $bundle.sha256 | sed 's|  .*|  /tmp/couchside.flatpak|' | sha256sum -c -"
+if as_tv 'flatpak info --user io.github.shreyasajj.Couchside >/dev/null 2>&1'; then
+    as_tv 'flatpak uninstall --user -y --noninteractive io.github.shreyasajj.Couchside'
+fi
+as_tv 'flatpak install --user -y --noninteractive --bundle /tmp/couchside.flatpak'
 
 step "open Couchside"
 as_tv 'systemd-run --user --collect --unit=couchside flatpak run io.github.shreyasajj.Couchside'
