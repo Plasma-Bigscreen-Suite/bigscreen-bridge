@@ -1,10 +1,14 @@
 # CI on every push and pull request (shreyasajj/ci); every push to main that passes CI is
 # released as vX.Y.Z with bigscreen-bridge-X.Y.Z.tar.gz, install.sh and SHA256SUMS attached.
 #
-# The bridge runs on the TV's Python (3.12); Home Assistant's own tests need the Python Home
-# Assistant requires (3.14). Both test jobs check the integration out inside the workspace and
-# point tests/conftest.py at it with BIGSCREEN_INTEGRATION. The required check is
-# `report / CI passed`.
+# Three test levels, each in its own directory:
+#   tests/unit         pure logic;
+#   tests/component    one part of the bridge against stand-ins (session bus, HTTP, sockets);
+#   tests/integration  the Home Assistant integration, checked out inside the workspace
+#                      (BIGSCREEN_INTEGRATION), against the real bridge.
+# The bridge runs on the TV's Python (3.12), so `ci` runs the unit and component levels there.
+# Home Assistant needs Python 3.14, so `home-assistant` runs the integration level, and the
+# other two again, on 3.14. The required check is `report / CI passed`.
 name: CI
 
 on:
@@ -22,7 +26,7 @@ concurrency:
 permissions: {}
 
 env:
-  INTEGRATION_REPOSITORY: shreyasajj/ha-bigscreen-bridge
+  INTEGRATION_REPOSITORY: Plasma-Bigscreen-Suite/ha-bigscreen-bridge
 
 jobs:
   ci:
@@ -32,8 +36,10 @@ jobs:
     with:
       python-version: "3.12"
       # The lock file pins ruff with everything else, so Dependabot updates it.
-      install: pip install -r requirements-test.txt
+      install: pip install -r requirements-test.txt && pip install --no-deps -e .
       source: bigscreen-bridge/src/bigscreen_bridge
+      unit: tests/unit
+      component: tests/component
       lint: |
         ruff check: ruff check --output-format=github bigscreen-bridge tests scripts
         ruff format: ruff format --check bigscreen-bridge tests scripts
@@ -69,56 +75,34 @@ jobs:
             fi
           done
 
-  bridge-py312:
-    name: Bridge (Python 3.12)
-    needs: integration-ref
+  installer:
+    name: Installer
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 10
     permissions:
       contents: read
-    outputs:
-      test-levels: unit
-    env:
-      BIGSCREEN_INTEGRATION: ${{ github.workspace }}/ha-bigscreen-bridge
     steps:
       - name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          persist-credentials: false
-      - name: Check out the integration
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          repository: ${{ env.INTEGRATION_REPOSITORY }}
-          ref: ${{ needs.integration-ref.outputs.ref }}
-          path: ha-bigscreen-bridge
           persist-credentials: false
       - name: Set up
         uses: shreyasajj/ci/actions/python-setup@latest
         with:
           python-version: "3.12"
           install: pip install -r requirements-test.txt && pip install --no-deps -e .
-      # The integration package imports Home Assistant, which needs Python 3.14.
-      - name: Tests that do not import Home Assistant
-        uses: shreyasajj/ci/actions/test-level@latest
-        with:
-          level: unit
-          id: py312
-          command: >-
-            grep -L custom_components tests/test_*.py | xargs python -m pytest
-            --junitxml="$CI_RESULTS_DIR/junit.xml" --cov=bigscreen-bridge/src/bigscreen_bridge
-            --cov-branch --cov-report=xml:"$CI_COVERAGE_DIR/coverage.xml"
       - name: Installer test
         run: sh tests/test_install.sh
 
-  full-py314:
-    name: Bridge and Home Assistant (Python 3.14)
+  home-assistant:
+    name: Home Assistant (Python 3.14)
     needs: integration-ref
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
       contents: read
     outputs:
-      test-levels: unit
+      test-levels: unit,component,integration
     env:
       BIGSCREEN_INTEGRATION: ${{ github.workspace }}/ha-bigscreen-bridge
     steps:
@@ -139,15 +123,35 @@ jobs:
           python-version: "3.14"
           install: pip install -r requirements-test-ha.txt && pip install --no-deps -e .
       # Coverage is of the bridge only; the integration's repository reports its own.
-      - name: All tests
+      - name: Unit tests
         uses: shreyasajj/ci/actions/test-level@latest
         with:
           level: unit
-          id: py314
+          id: py314-unit
           command: >-
             python -m pytest --junitxml="$CI_RESULTS_DIR/junit.xml"
             --cov=bigscreen-bridge/src/bigscreen_bridge --cov-branch
-            --cov-report=xml:"$CI_COVERAGE_DIR/coverage.xml"
+            --cov-report=xml:"$CI_COVERAGE_DIR/coverage.xml" tests/unit
+      - name: Component tests
+        if: ${{ !cancelled() }}
+        uses: shreyasajj/ci/actions/test-level@latest
+        with:
+          level: component
+          id: py314-component
+          command: >-
+            python -m pytest --junitxml="$CI_RESULTS_DIR/junit.xml"
+            --cov=bigscreen-bridge/src/bigscreen_bridge --cov-branch
+            --cov-report=xml:"$CI_COVERAGE_DIR/coverage.xml" tests/component
+      - name: Integration tests
+        if: ${{ !cancelled() }}
+        uses: shreyasajj/ci/actions/test-level@latest
+        with:
+          level: integration
+          id: py314-integration
+          command: >-
+            python -m pytest --junitxml="$CI_RESULTS_DIR/junit.xml"
+            --cov=bigscreen-bridge/src/bigscreen_bridge --cov-branch
+            --cov-report=xml:"$CI_COVERAGE_DIR/coverage.xml" tests/integration
 
   status-screen:
     name: Bridge Status keys
@@ -180,7 +184,7 @@ jobs:
         run: docker run --rm -v "$PWD/bigscreen-status:/status:ro" bigscreen-status-test
 
   report:
-    needs: [ci, bridge-py312, full-py314, status-screen]
+    needs: [ci, installer, home-assistant, status-screen]
     if: always()
     permissions:
       contents: read
