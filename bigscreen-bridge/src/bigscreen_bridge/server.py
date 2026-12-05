@@ -22,6 +22,8 @@ from dbus_next.aio import MessageBus
 from .adapters import APPS, BridgeError
 from .audio import AudioManager
 from .autopause import MusicAutoPause
+from .component_commands import COMMANDS as COMPONENT_COMMANDS
+from .component_commands import validate as validate_component
 from .components import FEATURES, Components
 from .config import load_config
 from .couchside import KINDS, CouchsideHook, validate_content
@@ -488,6 +490,22 @@ class Bridge:
             await self.notify()
             return result
 
+    async def component_command(self, request):
+        """Validate, then forward as one `Execute`. No `self.lock`: a cold launch holds it for 25 s."""
+        name, target = COMPONENT_COMMANDS[request["command"]]
+        hook = self.components.hooks[name] if self.components is not None else None
+        if hook is None or hook.owner is None or hook.state is None:
+            raise BridgeError("unsupported", f"{name.capitalize()} is not running")
+        arguments = validate_component(request["command"], request, hook.state)
+        try:
+            result = await hook.request(target, request["id"], **arguments)
+        except BridgeError as exc:
+            self.diagnostics.hook_error(hook, exc)
+            raise
+        await hook.refresh()
+        await self.notify()
+        return result
+
     async def execute(self, request):
         command = request.get("command")
         global_media = (
@@ -537,6 +555,8 @@ class Bridge:
             result = self.auto_pause.set(request.get("enabled"))
             await self.notify()
             return result
+        if command in COMPONENT_COMMANDS:
+            return await self.component_command(request)
         if command == "diagnostics":
             if request.keys() - {"id", "command"}:
                 raise BridgeError("invalid_request", "Unexpected command arguments")

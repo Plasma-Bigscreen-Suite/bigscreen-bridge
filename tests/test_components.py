@@ -1,9 +1,12 @@
 """Glance, Ambient and Assist on a private session bus: what the bridge reports and forwards."""
 
+import asyncio
 import copy
+import json
 from unittest.mock import Mock
 
 import pytest
+from bigscreen_bridge.adapters import BridgeError
 from bigscreen_bridge.components import NAMES, STATE_LIMIT, Components
 from bigscreen_bridge.server import significant
 from component_peers import state_of, until
@@ -139,3 +142,159 @@ def test_take_changes_remembers_what_it_returned():
     assert components.take_changes() == ({}, {"glance": hook.state})
     hook.state = None
     assert components.take_changes() == ({"glance": state_of("glance")}, {})
+
+
+AUTH = {"Authorization": "Bearer " + "a" * 48}
+NOTE = {"type": "notification", "title": "Washer done"}
+
+
+async def ask(ws, request):
+    """Send one command; return its result frame and the state frames that came before it."""
+    await ws.send_json(request)
+    states = []
+    while True:
+        frame = await asyncio.wait_for(ws.receive_json(), 5)
+        if frame["type"] == "result":
+            return frame, states
+        states.append(frame)
+
+
+@pytest.fixture
+async def wired(bridge, bus, peers):
+    """The in-process bridge with every component hook on the private bus."""
+    b, http = bridge
+    b.components = await on_bus(bus)
+    started = {}
+
+    async def start(name, state=None):
+        started[name] = await peers(name, state)
+        hook = b.components.hooks[name]
+        await until(lambda: hook.owner is not None)
+        await hook.refresh()
+        return started[name]
+
+    return b, http, start
+
+
+async def test_a_command_is_forwarded_as_one_execute(wired):
+    _, http, start = wired
+    glance = await start("glance")
+    glance.replies["show"] = {"overlay_id": "ov-1"}
+    async with http.ws_connect("/ws", headers=AUTH) as ws:
+        await ws.receive_json()
+        reply, states = await ask(ws, {"id": "c1", "command": "glance_show", "content": NOTE, "duration": 5})
+    assert reply == {"type": "result", "id": "c1", "ok": True, "result": {"overlay_id": "ov-1"}}
+    assert glance.requests == [{"id": "c1", "command": "show", "content": NOTE, "duration": 5}]
+    assert [frame["type"] for frame in states] == ["state"]
+    assert states[0]["components"]["glance"] == glance.state
+
+
+@pytest.mark.parametrize(
+    "request_",
+    [
+        {"command": "glance_dismiss"},
+        {"command": "ambient_stop"},
+        {"command": "assist_cancel"},
+    ],
+)
+async def test_a_command_for_an_absent_component_is_unsupported(wired, request_):
+    _, http, _ = wired
+    async with http.ws_connect("/ws", headers=AUTH) as ws:
+        await ws.receive_json()
+        reply, _ = await ask(ws, {"id": "c1", **request_})
+    assert not reply["ok"] and reply["error"]["code"] == "unsupported"
+
+
+async def test_without_the_module_a_command_is_unsupported(bridge):
+    b, _ = bridge
+    with pytest.raises(BridgeError) as caught:
+        await b.execute({"id": "c1", "command": "glance_toggle"})
+    assert caught.value.code == "unsupported"
+
+
+async def test_a_component_error_passes_through_with_its_code(wired, recorder):
+    b, http, start = wired
+    b.diagnostics = recorder
+    glance = await start("glance")
+    glance.replies["show"] = {"error": {"code": "untrusted", "message": "Origin is not trusted"}}
+    content = {"type": "image", "url": "https://elsewhere.example/a.jpg"}
+    async with http.ws_connect("/ws", headers=AUTH) as ws:
+        await ws.receive_json()
+        reply, _ = await ask(ws, {"id": "c1", "command": "glance_show", "content": content})
+    assert reply["ok"] is False and reply["error"]["code"] == "untrusted"
+    assert recorder.hooks["glance"]["last_error"]["code"] == "untrusted"
+    assert len(glance.requests) == 1
+
+
+async def test_an_invalid_command_never_reaches_the_component(wired):
+    _, http, start = wired
+    glance = await start("glance")
+    async with http.ws_connect("/ws", headers=AUTH) as ws:
+        await ws.receive_json()
+        reply, _ = await ask(ws, {"id": "c1", "command": "glance_show", "content": {**NOTE, "x": 1}})
+    assert reply["error"]["code"] == "invalid_request"
+    assert glance.requests == []
+
+
+async def test_a_slow_launch_does_not_delay_an_overlay(wired):
+    b, _, start = wired
+    glance = await start("glance")
+    async with b.lock:  # held by a 25 s cold launch
+        result = await asyncio.wait_for(b.execute({"id": "c1", "command": "glance_dismiss"}), 2)
+    assert result == {}
+    assert glance.requests == [{"id": "c1", "command": "dismiss"}]
+
+
+async def test_new_commands_are_named_in_diagnostics(wired, recorder):
+    b, http, start = wired
+    b.diagnostics = recorder
+    await start("assist")
+    async with http.ws_connect("/ws", headers=AUTH) as ws:
+        await ws.receive_json()
+        await ask(ws, {"id": "c1", "command": "assist_activate", "source": "home_assistant"})
+        await ask(ws, {"id": "c2", "command": "interrupt_end", "interruption_id": "x"})
+    commands = recorder.to_dict(b)["commands"]
+    assert [row["command"] for row in commands] == ["assist_activate", "interrupt_end"]
+    components = recorder.to_dict(b)["components"]
+    assert components["assist"] == {
+        "present": True,
+        "ready": True,
+        "state": "idle",
+        "last_read_ok": None,
+        "last_error": None,
+    }
+    assert components["glance"]["present"] is False and components["glance"]["state"] is None
+
+
+async def test_diagnostics_show_the_last_failed_read(wired, recorder):
+    b, _, start = wired
+    b.diagnostics = recorder
+    await start("ambient", state_of("ambient", protocol=2))
+    hook = b.components.hooks["ambient"]
+    hook.recorder = recorder
+    await hook.refresh()
+    row = recorder.to_dict(b)["components"]["ambient"]
+    assert row["present"] is False and row["last_read_ok"] is False
+    assert row["last_error"]["code"] == "invalid_response"
+    assert "diagnostics" not in json.dumps(b.snapshot())
+
+
+async def test_existing_commands_answer_as_before(bridge, wired):
+    plain, _ = bridge
+    plain.components = None
+    _, http, _ = wired
+    replies = {}
+    async with http.ws_connect("/ws", headers=AUTH) as ws:
+        await ws.receive_json()
+        for request in (
+            {"id": "e1", "command": "get_state"},
+            {"id": "e2", "command": "focus", "app": "kodi"},
+            {"id": "e3", "command": "launch_rocket"},
+            {"id": "e4", "command": "pause_all"},
+        ):
+            reply, _ = await ask(ws, request)
+            replies[request["id"]] = reply
+    assert replies["e1"]["ok"] and replies["e1"]["result"]["type"] == "state"
+    assert replies["e2"]["error"] == {"code": "unknown_app", "message": "Unknown application"}
+    assert replies["e3"]["error"] == {"code": "unsupported", "message": "Command is not supported"}
+    assert replies["e4"]["error"]["code"] == "unsupported"
