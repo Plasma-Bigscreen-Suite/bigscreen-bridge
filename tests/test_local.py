@@ -17,7 +17,7 @@ from bigscreen_bridge.local import (
 from bigscreen_bridge.sessions import SessionController
 from bigscreen_bridge.status import PATH
 from bigscreen_bridge.stremio import StremioHook
-from component_peers import until
+from component_peers import close, until
 from dbus_next import Message, MessageType
 from dbus_next.aio import MessageBus
 from test_sessions import Registry
@@ -61,7 +61,7 @@ async def local(bridge, bus, private_bus):
         return await asyncio.wait_for(caller.call(message), 5)
 
     yield b, http, call
-    caller.disconnect()
+    await close(caller)
 
 
 async def start(b, peers, name):
@@ -75,7 +75,7 @@ async def start(b, peers, name):
 async def test_introspection_lists_exactly_the_contract(local, private_bus):
     caller = await MessageBus(bus_address=private_bus).connect()
     node = await caller.introspect(BRIDGE, PATH)
-    caller.disconnect()
+    await close(caller)
     found = {
         interface.name: {
             method.name: (

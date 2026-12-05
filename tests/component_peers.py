@@ -108,11 +108,19 @@ def private_bus(tmp_path):
     daemon.stdout.close()
 
 
+async def close(connection):
+    """Disconnect and close the socket, which dbus-next only shuts down."""
+    connection.disconnect()
+    await asyncio.wait_for(connection.wait_for_disconnect(), 5)
+    connection._stream.close()
+    connection._sock.close()
+
+
 @pytest.fixture
 async def bus(private_bus):
     connection = await MessageBus(bus_address=private_bus).connect()
     yield connection
-    connection.disconnect()
+    await close(connection)
 
 
 async def until(predicate, attempts=500):
@@ -139,6 +147,7 @@ class FakeComponent(ServiceInterface):
         self.requests = []
         self.replies = {}
         self.connection = None
+        self.connections = []  # every connection made, closed when the test ends
 
     @method()
     def Execute(self, request: "s") -> "s":  # noqa: F821
@@ -162,6 +171,7 @@ class FakeComponent(ServiceInterface):
 
     async def start(self, address):
         self.connection = await MessageBus(bus_address=address).connect()
+        self.connections.append(self.connection)
         self.connection.export(f"/org/bigscreen/{self.label}", self)
         await self.connection.request_name(self.name)
         return self
@@ -184,4 +194,5 @@ async def peers(private_bus):
 
     yield start
     for peer in started:
-        peer.stop()
+        for connection in peer.connections:
+            await close(connection)
