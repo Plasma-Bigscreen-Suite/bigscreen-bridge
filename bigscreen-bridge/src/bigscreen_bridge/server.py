@@ -33,6 +33,7 @@ from .couchside import KINDS, CouchsideHook, validate_content
 from .deep_links import parse_uri
 from .diagnostics import Recorder, close_reason
 from .discovery import advertise
+from .events import derive
 from .flimmer import FlimmerHook, validate_channel
 from .hooks import validate_page
 from .kwin import KWin
@@ -347,6 +348,12 @@ class Bridge:
                 await publish()
             except Exception as exc:  # a secondary transport must not block WebSocket clients
                 LOG.warning("State publisher failed: %s", type(exc).__name__)
+        if self.components is not None:
+            # After the state frame, so an automation started by an event reads fresh state.
+            previous, current = self.components.take_changes()
+            for event, data in derive(previous, current):
+                frame = {"type": "event", "event": event, "at": round(time.time(), 3), "data": data}
+                await self.broadcast(frame)
 
     async def broadcast(self, frame):
         await asyncio.gather(*(self.send(client, frame) for client in list(self.clients)))

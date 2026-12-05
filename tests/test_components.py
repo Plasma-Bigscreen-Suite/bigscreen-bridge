@@ -1,6 +1,7 @@
 """Glance, Ambient and Assist on a private session bus: what the bridge reports and forwards."""
 
 import asyncio
+import contextlib
 import copy
 import json
 from unittest.mock import Mock
@@ -171,6 +172,7 @@ async def wired(bridge, bus, peers):
         hook = b.components.hooks[name]
         await until(lambda: hook.owner is not None)
         await hook.refresh()
+        await b.notify()  # the bridge has seen it, and announced its arrival
         return started[name]
 
     return b, http, start
@@ -298,3 +300,43 @@ async def test_existing_commands_answer_as_before(bridge, wired):
     assert replies["e2"]["error"] == {"code": "unknown_app", "message": "Unknown application"}
     assert replies["e3"]["error"] == {"code": "unsupported", "message": "Command is not supported"}
     assert replies["e4"]["error"]["code"] == "unsupported"
+
+
+async def test_events_follow_the_state_frame(wired):
+    b, http, start = wired
+    glance = await start("glance")
+    async with http.ws_connect("/ws", headers=AUTH) as ws:
+        await ws.receive_json()
+        glance.change(state="passive", active={"overlay_id": "ov-9", "presentation": "passive"})
+        hook = b.components.hooks["glance"]
+        await until(lambda: hook.dirty)
+        await hook.refresh()
+        await b.notify()
+        state = await asyncio.wait_for(ws.receive_json(), 5)
+        event = await asyncio.wait_for(ws.receive_json(), 5)
+    assert state["type"] == "state" and state["components"]["glance"]["state"] == "passive"
+    assert event["type"] == "event" and event["event"] == "overlay_shown"
+    assert event["data"] == {
+        "overlay_id": "ov-9",
+        "key": None,
+        "content_type": None,
+        "presentation": "passive",
+        "priority": None,
+    }
+    assert isinstance(event["at"], float)
+
+
+async def test_the_same_change_is_announced_once(wired):
+    b, http, start = wired
+    async with http.ws_connect("/ws", headers=AUTH) as ws:
+        await ws.receive_json()
+        await start("assist")  # notifies once
+        await b.notify()
+        await b.notify()
+        frames = []
+        with contextlib.suppress(TimeoutError):
+            while True:
+                frames.append(await asyncio.wait_for(ws.receive_json(), 0.3))
+    events = [frame for frame in frames if frame["type"] == "event"]
+    assert [(e["event"], e["data"]) for e in events] == [("component_available", {"component": "assist"})]
+    assert [frame["type"] for frame in frames] == ["state", "event", "state", "state"]
