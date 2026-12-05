@@ -9,6 +9,7 @@ import pytest
 from bigscreen_bridge.adapters import APPS
 from bigscreen_bridge.diagnostics import Recorder
 from bigscreen_bridge.server import Bridge, application
+from component_peers import bus, peers, private_bus  # noqa: F401  (fixtures)
 
 # The integration is a separate repository; these tests run it against the real bridge.
 INTEGRATION = Path(

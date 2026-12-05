@@ -22,6 +22,7 @@ from dbus_next.aio import MessageBus
 from .adapters import APPS, BridgeError
 from .audio import AudioManager
 from .autopause import MusicAutoPause
+from .components import FEATURES, Components
 from .config import load_config
 from .couchside import KINDS, CouchsideHook, validate_content
 from .deep_links import parse_uri
@@ -191,6 +192,7 @@ class Bridge:
         self.sessions = None
         self.sendspin = None
         self.auto_pause = None
+        self.components = None  # Glance, Ambient and Assist; set by serve()
 
     def hook(self, app_id, enabled=True):
         hook = getattr(self, app_id, None) if app_id in ADAPTERS else None
@@ -272,6 +274,9 @@ class Bridge:
                 "stream_active": any(row.get("stream_active") for row in ours) if self.audio else None,
                 "auto_pause": self.auto_pause.enabled if self.auto_pause else None,
             }
+        if self.components is not None:
+            snapshot["components"] = self.components.snapshot()
+            snapshot["features"] = list(FEATURES)
         snapshot["now_playing"] = choose_now_playing(snapshot)
         return copy.deepcopy(snapshot)
 
@@ -773,7 +778,9 @@ async def serve(config_path, diagnostics=None):
         bridge.flimmer = FlimmerHook(wm.bus, config.get("flimmer_control", False))
         bridge.vacuumtube = VacuumTubeHook(config.get("vacuumtube_control", False))
         hooks = [getattr(bridge, app) for app in ADAPTERS]
-        for hook in hooks:
+        bridge.components = Components(wm.bus)
+        components = list(bridge.components.hooks.values())
+        for hook in hooks + components:
             hook.recorder = bridge.diagnostics
 
         system_bus = await MessageBus(bus_type=BusType.SYSTEM).connect()
@@ -793,7 +800,7 @@ async def serve(config_path, diagnostics=None):
         wake = asyncio.Event()
         mpris.on_change = wake.set
         mpris.follow("vacuumtube", bridge.vacuumtube)
-        for hook in hooks:
+        for hook in hooks + components:
             hook.on_change = wake.set
             await hook.subscribe()
         await asyncio.gather(
@@ -810,6 +817,7 @@ async def serve(config_path, diagnostics=None):
                 jobs = [bridge.sessions.observe(full=slow)]
                 if slow or bridge.couchside.stale:
                     jobs.append(bridge.couchside.refresh())
+                jobs += [hook.refresh() for hook in components if slow or hook.stale]
                 if slow:
                     # Display, logind and PipeWire state need subprocesses; keep them off the fast path.
                     slow_at = now + SLOW_POLL
@@ -841,7 +849,7 @@ async def serve(config_path, diagnostics=None):
                     await asyncio.wait_for(wake.wait(), FAST_POLL)
                 await asyncio.sleep(0.05)  # coalesce bursts of notifications
 
-        await asyncio.gather(*(hook.refresh() for hook in hooks))
+        await asyncio.gather(*(hook.refresh() for hook in hooks + components))
         hook_poll = asyncio.create_task(observe())
         runner = web.AppRunner(application(bridge))
         await runner.setup()
