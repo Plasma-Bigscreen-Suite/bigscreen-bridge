@@ -328,7 +328,7 @@ def test_every_action_has_strings_icons_and_a_description():
     assert set(described) == set(text["services"]) == set(icons["services"]) == set(services.ACTIONS)
     assert text == json.loads((INTEGRATION / "translations" / "en.json").read_text())
     for action, body in described.items():
-        assert body["target"]["device"]["integration"] == DOMAIN
+        assert body["target"] == {"entity": {"integration": DOMAIN}}
         assert set(body.get("fields", {})) == set(text["services"][action].get("fields", {})), action
         for field in text["services"][action].get("fields", {}).values():
             assert field["name"] and field["description"]
