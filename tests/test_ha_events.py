@@ -3,8 +3,8 @@
 import asyncio
 import logging
 
-from custom_components.bigscreen_bridge.coordinator import EVENT
 from component_peers import until
+from custom_components.bigscreen_bridge.coordinator import EVENT
 
 SHOWN = {
     "overlay_id": "ov-1",
@@ -55,7 +55,7 @@ async def test_a_listener_that_raises_does_not_drop_the_connection(coordinator, 
         raise RuntimeError("private detail")
 
     remove = coordinator.async_add_event_listener(broken)
-    fired, heard = capture(coordinator)
+    _, heard = capture(coordinator)
     with caplog.at_level(logging.WARNING):
         await b.broadcast(event("assist_activated", {}))
         await until(lambda: heard)
@@ -69,7 +69,7 @@ async def test_a_listener_that_raises_does_not_drop_the_connection(coordinator, 
 
 async def test_unknown_frame_types_are_still_ignored(coordinator, bridge):
     b, _ = bridge
-    fired, heard = capture(coordinator)
+    _, heard = capture(coordinator)
     await b.broadcast({"type": "progress", "value": 3})
     await b.broadcast(event("ambient_started", {"source": "scenic", "collection": "earth"}))
     await until(lambda: heard)
