@@ -29,6 +29,7 @@ async def coordinator(bridge, tmp_path, monkeypatch):
             unique_id="test-device",
             async_on_unload=Mock(),
             options={},
+            pref_disable_polling=False,
         )
         coordinator = BridgeCoordinator(hass, entry)
         coordinator.async_set_updated_data(await coordinator._async_update_data())
