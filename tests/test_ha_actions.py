@@ -336,3 +336,31 @@ def test_every_action_has_strings_icons_and_a_description():
     for source in INTEGRATION.glob("*.py"):
         raised |= set(re.findall(r'translation_key="([a-z_]+)"', source.read_text()))
     assert raised and raised <= set(text["exceptions"])
+
+
+def example_actions(node):
+    """Every `bigscreen_bridge.*` action step in a loaded YAML document."""
+    if isinstance(node, dict):
+        if str(node.get("action", "")).startswith(f"{DOMAIN}."):
+            yield node
+        for value in node.values():
+            yield from example_actions(value)
+    elif isinstance(node, list):
+        for value in node:
+            yield from example_actions(value)
+
+
+def test_examples_validate():
+    root = INTEGRATION.parent.parent
+    documents = [yaml.safe_load((root / "examples" / "automations.yaml").read_text())]
+    readme = (root / "README.md").read_text()
+    documents += [yaml.safe_load(block) for block in re.findall(r"```yaml\n(.*?)```", readme, re.S)]
+    steps = [step for document in documents for step in example_actions(document)]
+    assert len(steps) >= 10
+    used = set()
+    for step in steps:
+        action = step["action"].split(".", 1)[1]
+        used.add(action)
+        _, schema, build = services.ACTIONS[action]
+        build(schema({**step.get("data", {}), **step.get("target", {})}))
+    assert {"show_overlay", "open_experience", "configure_ambient", "start_ambient"} <= used
