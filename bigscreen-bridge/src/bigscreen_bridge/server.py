@@ -250,6 +250,8 @@ class Bridge:
         active = next(
             (app.id for app in APPS for w in self.wm.windows if w.get("active") and app.matches(w)), None
         )
+        if active is None:
+            active = self._held_focus()
         snapshot = {
             "type": "state",
             "protocol": 1,
@@ -296,6 +298,28 @@ class Bridge:
             snapshot["features"] = list(FEATURES)
         snapshot["now_playing"] = choose_now_playing(snapshot)
         return copy.deepcopy(snapshot)
+
+    def _held_focus(self):
+        """The application under a Glance surface that holds the keyboard, if any.
+
+        KWin reports only normal windows, so an interactive or fullscreen overlay leaves no window
+        active. The application underneath is still the one being watched.
+        """
+        if (
+            self.components is None
+            or self.components.state("glance") not in ("interactive", "fullscreen")
+            or any(w.get("active") for w in self.wm.windows)
+        ):
+            return None
+        last = getattr(self.wm, "last_active", None)
+        window = next((w for w in self.wm.windows if w.get("id") == last), None)
+        return next((app.id for app in APPS if window and app.matches(window)), None)
+
+    async def window_changed(self):
+        """KWin reported its windows. With none active, Glance may have just taken the keyboard."""
+        if not any(w.get("active") for w in self.wm.windows) and self.owned("glance"):
+            await self.components.hooks["glance"].refresh()
+        await self.notify()
 
     def _couchside_installed(self):
         return any(app.id == "couchside" and app.flatpak in self.installed for app in APPS)
@@ -886,7 +910,7 @@ async def serve(config_path, diagnostics=None):
     def changed():
         nonlocal notification
         if notification is None or notification.done():
-            notification = asyncio.create_task(bridge.notify())
+            notification = asyncio.create_task(bridge.window_changed())
 
     wm.changed = changed
     runner = None

@@ -10,7 +10,9 @@ import pytest
 from bigscreen_bridge.adapters import BridgeError
 from bigscreen_bridge.components import NAMES, STATE_LIMIT, Components
 from bigscreen_bridge.server import significant
+from bigscreen_bridge.sessions import SessionController
 from component_peers import state_of, until
+from test_sessions import Registry
 
 FEATURES = ["components", "events", "interruptions"]
 
@@ -340,3 +342,95 @@ async def test_the_same_change_is_announced_once(wired):
     events = [frame for frame in frames if frame["type"] == "event"]
     assert [(e["event"], e["data"]) for e in events] == [("component_available", {"component": "assist"})]
     assert [frame["type"] for frame in frames] == ["state", "event", "state", "state"]
+
+
+STREMIO = {"id": "w-stremio", "desktop": "io.github.shreyasajj.StremioTV"}
+YOUTUBE = {"id": "w-youtube", "desktop": "rocks.shy.VacuumTube"}
+
+
+def two_players(b):
+    """Both apps play; without a focused app, VacuumTube would be picked as now playing."""
+    players = {
+        key: {"id": key, "app": app, "state": "playing", "available": True, "role": "video", "media": {}}
+        for key, app in (("mpris::1", "vacuumtube"), ("mpris::2", "stremio"))
+    }
+    b.sessions = SessionController(b, Registry(players))
+    return b.sessions
+
+
+@pytest.mark.parametrize("mode", ["interactive", "fullscreen"])
+async def test_a_fullscreen_overlay_keeps_the_application_active(wired, mode):
+    b, _, start = wired
+    sessions = two_players(b)
+    b.wm.windows = [YOUTUBE, {**STREMIO, "active": True}]
+    b.wm.last_active = "w-stremio"
+    await start("glance", state_of("glance", state=mode))
+    b.wm.windows = [YOUTUBE, STREMIO]  # the layer surface holds the keyboard
+    await sessions.observe()
+    snapshot = b.snapshot()
+    assert snapshot["active_app"] == "stremio"
+    assert snapshot["now_playing"]["app"] == "stremio"
+    await sessions.execute("pause_active")
+    assert sessions.mpris.calls == [("mpris::2", "pause")]
+
+
+async def test_a_passive_overlay_changes_nothing(wired):
+    b, _, start = wired
+    b.wm.windows, b.wm.last_active = [STREMIO], "w-stremio"
+    await start("glance", state_of("glance", state="passive"))
+    assert b.snapshot()["active_app"] is None
+
+
+async def test_going_home_still_clears_the_active_application(wired):
+    b, _, start = wired
+    b.wm.windows, b.wm.last_active = [STREMIO], "w-stremio"
+    await start("glance")
+    assert b.snapshot()["active_app"] is None
+
+
+async def test_a_closed_window_is_not_kept(wired):
+    b, _, start = wired
+    b.wm.windows, b.wm.last_active = [YOUTUBE], "w-stremio"
+    await start("glance", state_of("glance", state="fullscreen"))
+    assert b.snapshot()["active_app"] is None
+
+
+async def test_an_ordinary_window_in_front_wins(wired):
+    b, _, start = wired
+    ambient = {"id": "w-ambient", "desktop": "org.bigscreen.Ambient", "active": True}
+    b.wm.windows, b.wm.last_active = [STREMIO, ambient], "w-stremio"
+    await start("glance", state_of("glance", state="fullscreen"))
+    assert b.snapshot()["active_app"] is None
+
+
+async def test_without_glance_nothing_changes(bridge, wired):
+    b, _, _ = wired
+    b.wm.windows, b.wm.last_active = [STREMIO], "w-stremio"
+    assert b.snapshot()["active_app"] is None
+    plain, _ = bridge
+    plain.components = None
+    assert plain.snapshot()["active_app"] is None
+
+
+async def test_a_window_report_without_an_active_window_reads_glance_first(wired):
+    b, http, start = wired
+    glance = await start("glance")
+    b.wm.windows, b.wm.last_active = [{**STREMIO, "active": True}], "w-stremio"
+    glance.state["state"] = "fullscreen"  # set before the surface is mapped, not yet announced
+    async with http.ws_connect("/ws", headers=AUTH) as ws:
+        await ws.receive_json()
+        b.wm.windows = [STREMIO]
+        await b.window_changed()
+        frame = await asyncio.wait_for(ws.receive_json(), 5)
+    assert frame["active_app"] == "stremio"
+    assert frame["components"]["glance"]["state"] == "fullscreen"
+
+
+async def test_a_window_report_with_an_active_window_does_not_read_glance(wired):
+    b, _, start = wired
+    await start("glance")
+    hook = b.components.hooks["glance"]
+    hook.request = Mock(side_effect=AssertionError("not called"))
+    b.wm.windows = [{**STREMIO, "active": True}]
+    await b.window_changed()
+    assert b.snapshot()["active_app"] == "stremio"
