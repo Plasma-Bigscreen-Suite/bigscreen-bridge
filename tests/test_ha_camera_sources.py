@@ -14,35 +14,8 @@ from component_peers import until
 from custom_components.bigscreen_bridge import camera_sources
 from custom_components.bigscreen_bridge.camera_sources import camera_objects, fill_sources, lifetime
 from custom_components.bigscreen_bridge.config_flow import ConfigFlow, OptionsFlow
+from ha_helpers import CONTENT_USER, HLS, TV_URL
 from homeassistant.exceptions import HomeAssistantError
-
-TV_URL = "http://ha.example:8123"
-HLS = "/api/hls/stream-token/master_playlist.m3u8"
-CONTENT_USER = "content-user-refresh-token"
-
-
-@pytest.fixture
-def cameras(coordinator, monkeypatch):
-    """Two cameras, one with a stream; signing as the content user; a television address."""
-    hass = coordinator.hass
-    hass.data["http.auth"] = CONTENT_USER
-    hass.config.internal_url = TV_URL + "/"
-    hass.states.async_set("camera.front_door", "streaming")
-    hass.states.async_set("camera.garage", "idle")
-    requested = []
-
-    async def request_stream(hass_, entity_id, fmt):
-        requested.append((entity_id, fmt))
-        if entity_id != "camera.front_door":
-            raise HomeAssistantError("Camera does not support stream")
-        return HLS
-
-    # The camera component needs numpy, which the test environment does not have; the stand-in has
-    # the signature of homeassistant.components.camera.async_request_stream in 2026.11.
-    monkeypatch.setitem(
-        sys.modules, "homeassistant.components.camera", SimpleNamespace(async_request_stream=request_stream)
-    )
-    return coordinator, requested
 
 
 def claims(url):

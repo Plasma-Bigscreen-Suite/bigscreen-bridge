@@ -20,7 +20,7 @@ if not (INTEGRATION / "custom_components/bigscreen_bridge/manifest.json").is_fil
 sys.path.insert(0, str(INTEGRATION))
 
 with contextlib.suppress(ImportError):  # Home Assistant fixtures, where it imports (Python 3.14)
-    from ha_helpers import coordinator  # noqa: F401
+    from ha_helpers import cameras, coordinator  # noqa: F401
 
 
 class WindowManager:
