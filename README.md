@@ -48,7 +48,7 @@ and pip, `curl`, network access to install Python dependencies. No root access
 required. Run **on the TV as its desktop user**:
 
 ```sh
-curl -fsSL https://github.com/shreyasajj/bigscreen-bridge/releases/latest/download/install.sh | sh
+curl -fsSL https://github.com/Plasma-Bigscreen-Suite/bigscreen-bridge/releases/latest/download/install.sh | sh
 systemctl --user status bigscreen-bridge
 curl http://127.0.0.1:8765/health
 ```
@@ -187,7 +187,7 @@ for the config keys and commands.
 ## Install the Home Assistant integration
 
 The integration lives in its own repository,
-[ha-bigscreen-bridge](https://github.com/shreyasajj/ha-bigscreen-bridge), checked out
+[ha-bigscreen-bridge](https://github.com/Plasma-Bigscreen-Suite/ha-bigscreen-bridge), checked out
 next to this one (`../ha-bigscreen-bridge`). Install it with HACS by adding that
 repository as a custom repository of type Integration (HACS needs it to be public),
 or copy its `custom_components/bigscreen_bridge` directory into your HA configuration

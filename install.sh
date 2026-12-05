@@ -1,7 +1,7 @@
 #!/bin/sh
 # Install Bigscreen Bridge on a Plasma Bigscreen TV, as the TV's desktop user:
 #
-#   curl -fsSL https://github.com/shreyasajj/bigscreen-bridge/releases/latest/download/install.sh | sh
+#   curl -fsSL https://github.com/Plasma-Bigscreen-Suite/bigscreen-bridge/releases/latest/download/install.sh | sh
 #   curl -fsSL .../install.sh | sh -s -- --prerelease        follow pre-releases (security fixes first)
 #   curl -fsSL .../install.sh | sh -s -- --version 0.3.0     a specific release
 #   curl -fsSL .../install.sh | sh -s -- --no-auto-update    no nightly updates
@@ -11,7 +11,7 @@
 # ~/.local/share/bigscreen-bridge/releases/<version> and runs its scripts/install-tv.sh.
 # Re-running upgrades in place; the config, token and paired clients are kept.
 set -eu
-repo=shreyasajj/bigscreen-bridge
+repo=Plasma-Bigscreen-Suite/bigscreen-bridge
 api="${BIGSCREEN_RELEASES_API:-https://api.github.com/repos/$repo/releases}"   # override for tests
 mode=latest
 version=

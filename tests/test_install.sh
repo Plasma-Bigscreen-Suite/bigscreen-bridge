@@ -87,6 +87,9 @@ if [ "$(linked)" != "$before" ] || [ ! -d "$before" ]; then fail "a failed pip b
 
 echo "install-tv.sh: all checks passed"
 
+# Without an override install.sh asks the repository's current home, not the old owner's redirect.
+grep -qx 'repo=Plasma-Bigscreen-Suite/bigscreen-bridge' install.sh || fail "install.sh asks the wrong repository"
+
 # install.sh against a fake release served from file:// URLs.
 fake="$work/release"
 mkdir -p "$fake/stage/bigscreen-bridge-9.9.9"
