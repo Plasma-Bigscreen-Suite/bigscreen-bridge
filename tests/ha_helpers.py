@@ -26,6 +26,7 @@ async def coordinator(bridge, tmp_path, monkeypatch):
             data={"url": str(http.make_url("")), "token": "a" * 48},
             unique_id="test-device",
             async_on_unload=Mock(),
+            options={},
         )
         coordinator = BridgeCoordinator(hass, entry)
         coordinator.async_set_updated_data(await coordinator._async_update_data())
