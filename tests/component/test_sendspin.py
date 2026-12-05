@@ -289,3 +289,14 @@ async def test_set_music_auto_pause_command(bridge, tmp_path):
             pass
         assert reply["error"]["code"] == "invalid_request"
     assert MusicAutoPause(tmp_path / "sendspin.json").enabled is False
+
+
+def test_a_long_log_is_read_from_its_last_whole_line(tmp_path):
+    from bigscreen_bridge.sendspin import read_tail
+
+    log = tmp_path / "sendspin.log"
+    log.write_text("".join(f"line {n:04d}\n" for n in range(1000)))  # 10 000 bytes
+    tail = read_tail(log, size=100)
+    assert tail.startswith("line ") and tail.endswith("line 0999\n")
+    assert len(tail) < 100 and tail.count("\n") == len(tail) // 10
+    assert read_tail(tmp_path / "missing.log") is None

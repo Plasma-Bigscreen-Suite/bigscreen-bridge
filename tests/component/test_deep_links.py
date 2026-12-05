@@ -46,6 +46,22 @@ def test_private_configuration_rejects_readable_files_and_symlinks(tmp_path):
         load_config(path)
 
 
+@pytest.mark.parametrize(
+    "fields",
+    [{"token": "short"}, {"token": 48}, {"device_id": ""}, {"device_id": "x" * 129}, {"device_id": None}],
+)
+def test_private_configuration_needs_a_bounded_token_and_device_id(tmp_path, fields):
+    with pytest.raises(ValueError, match="device ID"):
+        load_config(private_config(tmp_path, **fields))
+
+
+def test_private_configuration_must_be_an_object(tmp_path):
+    path = private_config(tmp_path)
+    path.write_text("[]")
+    with pytest.raises(ValueError, match="device ID"):
+        load_config(path)
+
+
 @pytest.mark.parametrize("port", [0, 65536, True, "8765"])
 def test_private_configuration_port_validation(tmp_path, port):
     with pytest.raises(ValueError, match="port"):

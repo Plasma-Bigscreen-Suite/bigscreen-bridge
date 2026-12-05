@@ -18,6 +18,7 @@ from bigscreen_bridge import open_link, server, update
 from bigscreen_bridge.adapters import BridgeError
 from bigscreen_bridge.audio import AudioManager, identify_app, process_app_id
 from bigscreen_bridge.power import PowerManager, network_inventory
+from bigscreen_bridge.sendspin import SendspinMonitor
 from dbus_next import MessageType, Variant
 
 # --- audio ------------------------------------------------------------------------------
@@ -81,7 +82,8 @@ async def test_audio_when_both_tools_fail():
     assert raised.value.code == "unsupported"
 
 
-@pytest.mark.parametrize("level", [-0.1, 1.5, float("nan"), float("inf"), True, "0.5", None])
+# 10**400 is an int too large for a float: math.isfinite raises OverflowError on it.
+@pytest.mark.parametrize("level", [-0.1, 1.5, float("nan"), float("inf"), 10**400, True, "0.5", None])
 async def test_out_of_range_volume_is_refused_before_anything_runs(level):
     runner = Runner()
     with pytest.raises(BridgeError) as raised:
@@ -222,6 +224,22 @@ async def test_display_failure_hides_screen_controls():
     with pytest.raises(BridgeError) as raised:
         await manager.display(False)
     assert raised.value.code == "unsupported"
+
+
+async def test_without_kscreen_doctor_the_display_is_not_controllable(monkeypatch):
+    from bigscreen_bridge import power as power_module
+
+    monkeypatch.setattr(power_module.shutil, "which", lambda name: None)
+    calls = []
+
+    async def runner(*argv, env=None):
+        calls.append(argv)
+        return ""
+
+    manager = PowerManager(Logind(), Logind(), {}, runner=runner)
+    await manager.refresh()
+    assert manager.state["display"] == {"supported": False, "display_on": None, "outputs": {}}
+    assert "screen_off" not in manager.state["capabilities"] and calls == []
 
 
 async def test_display_off_and_a_display_that_ignores_it():
@@ -606,6 +624,19 @@ def lifecycle(monkeypatch, tmp_path, unused_tcp_port):
     monkeypatch.setattr(server, "process", process)
     monkeypatch.setattr(server, "Lights", Lights)
     monkeypatch.setattr(server, "advertise", no_advertising)
+    # Stand-ins for PipeWire, the display, and Sendspin's files, so a test run never reads
+    # the machine's own audio, screen or apps.
+    monkeypatch.setattr(server, "AudioManager", lambda: AudioManager(Runner(), wpctl="wpctl", pactl="pactl"))
+    monkeypatch.setattr(
+        server,
+        "PowerManager",
+        lambda *args, **kwargs: PowerManager(
+            *args, runner=Screen(), display_command="kscreen-doctor", **kwargs
+        ),
+    )
+    monkeypatch.setattr(
+        server, "SendspinMonitor", lambda: SendspinMonitor(root=tmp_path / "sendspin", proc=tmp_path / "proc")
+    )
     config = tmp_path / "config.json"
     config.write_text(
         json.dumps(
@@ -615,6 +646,10 @@ def lifecycle(monkeypatch, tmp_path, unused_tcp_port):
                 "host": "127.0.0.1",
                 "port": unused_tcp_port,
                 "monitor_path": str(tmp_path / "monitor.js"),
+                # Nothing listens on the discard port: never the machine's own LedFx or HyperHDR.
+                "ledfx_url": "http://127.0.0.1:9",
+                "hyperhdr_url": "http://127.0.0.1:9",
+                "hyperhdr_socket": "127.0.0.1:9",
             }
         )
     )

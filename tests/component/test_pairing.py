@@ -130,3 +130,38 @@ def test_revoking_a_client_takes_effect_without_a_restart(pairing, tmp_path, cap
     assert main(["--config-dir", str(tmp_path), "revoke", client_id]) == 0
     assert not pairing.accepts(token)  # the running bridge notices the file change
     assert pairing.public()["reason"] == "unpaired"  # nothing paired again: a code returns
+
+
+def test_an_unreadable_clients_file_leaves_only_the_configured_token(tmp_path, caplog):
+    (tmp_path / "clients.json").write_text("{not json")
+    caplog.set_level(logging.WARNING, logger="bigscreen_bridge")
+    assert Pairing(tmp_path / "clients.json").clients == []
+    assert "Paired clients file is unreadable" in caplog.text
+
+
+async def test_issuing_a_new_code_replaces_the_pending_expiry(pairing):
+    pairing._issue("requested")
+    first = pairing.timer
+    pairing._issue("requested")
+    assert first.cancelled() and pairing.timer is not first and not pairing.timer.cancelled()
+    pairing._end()
+
+
+def test_no_more_than_32_clients_can_pair(tmp_path, clock):
+    from bigscreen_bridge.pairing import MAX_CLIENTS
+
+    clients = [{"id": str(n), "name": f"HA {n}", "hash": f"{n:064x}"} for n in range(MAX_CLIENTS)]
+    (tmp_path / "clients.json").write_text(json.dumps({"clients": clients}))
+    full = Pairing(tmp_path / "clients.json", clock=lambda: clock().timestamp(), monotonic=clock.monotonic)
+    full.start()
+    with pytest.raises(BridgeError) as raised:
+        full.redeem(full.code, "One too many")
+    assert raised.value.code == "too_many_clients" and len(full.clients) == MAX_CLIENTS
+    assert len(json.loads((tmp_path / "clients.json").read_text())["clients"]) == MAX_CLIENTS
+
+
+def test_listing_without_paired_clients_says_a_code_is_shown(tmp_path, capsys):
+    from bigscreen_bridge.pairing import main
+
+    assert main(["--config-dir", str(tmp_path), "list"]) == 0
+    assert capsys.readouterr().out == "No paired clients; the TV shows a pairing code.\n"

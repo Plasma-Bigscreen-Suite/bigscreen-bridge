@@ -32,6 +32,13 @@ def test_invalid_content_contract(kind, value):
         validate_content(kind, value)
 
 
+@pytest.mark.parametrize("resume", ["true", 1, None])
+def test_resume_must_be_a_boolean(resume):
+    with pytest.raises(BridgeError, match="Resume must be boolean") as caught:
+        validate_content("movie", "tt0133093", resume)
+    assert caught.value.code == "invalid_request"
+
+
 @pytest.mark.parametrize("position", [-1, float("nan"), float("inf"), True, "5", 10**400])
 def test_invalid_seek(position):
     with pytest.raises(BridgeError):

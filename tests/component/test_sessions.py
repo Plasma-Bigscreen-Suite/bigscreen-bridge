@@ -128,3 +128,61 @@ async def test_inventory_overflow_prevents_safe_power_confirmation():
     result = await sessions.execute("pause_all")
     assert not result["completion_confirmed"]
     assert not result["inventory_complete"]
+
+
+async def test_an_mpris_player_without_a_native_hook_is_controlled_over_mpris():
+    players = {"mpris::3": {"id": "mpris::3", "app": None, "state": "playing", "available": True}}
+    sessions = controller(players=players)
+    result = await sessions.execute("pause_all")
+    assert sessions.mpris.calls == [("mpris::3", "pause")]
+    assert result["status"] == "completed" and result["paused_by_bridge"] == ["mpris::3"]
+
+
+async def test_a_player_already_in_the_wanted_state_is_left_alone():
+    hook = Hook("paused")
+    sessions = controller({"vacuumtube": hook})
+    await sessions.refresh()
+    result = await sessions._control(sessions.players["app:vacuumtube"], "pause")
+    assert result == {"changed": False, "completion_confirmed": True, "state": "paused"}
+    assert hook.calls == []
+
+
+async def test_a_player_without_the_capability_is_reported_not_commanded():
+    hook = Hook()
+    hook.state["capabilities"] = ["stop"]
+    sessions = controller({"vacuumtube": hook})
+    result = await sessions.execute("pause_active")
+    assert result["status"] == "failed" and hook.calls == []
+    assert result["players"][0]["error"]["code"] == "unsupported"
+
+
+async def test_an_app_that_never_confirms_fails_the_command(monkeypatch):
+    from bigscreen_bridge import sessions as sessions_module
+
+    hook = Hook()
+
+    async def ignore(request_id, command):
+        hook.calls.append(command)  # accepted, but the state never changes
+
+    hook.control = ignore
+    real_sleep = asyncio.sleep
+    monkeypatch.setattr(sessions_module.asyncio, "sleep", lambda _: real_sleep(0))
+    sessions = controller({"vacuumtube": hook})
+    result = await sessions.execute("pause_all")
+    assert hook.calls == ["pause"] and result["status"] == "failed"
+    assert result["players"][0]["error"]["code"] == "state_not_confirmed"
+    assert sessions.receipts == {}
+
+
+async def test_unknown_global_command():
+    with pytest.raises(BridgeError) as raised:
+        await controller().execute("pause_everything")
+    assert raised.value.code == "unsupported"
+
+
+async def test_active_commands_without_an_active_app_touch_nothing():
+    hook = Hook()
+    sessions = controller({"vacuumtube": hook})
+    sessions.bridge.snapshot = lambda: {"active_app": None}
+    result = await sessions.execute("pause_active")
+    assert result["players"] == [] and hook.calls == []

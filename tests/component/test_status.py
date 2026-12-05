@@ -110,3 +110,23 @@ async def test_bridge_changes_reach_the_status_signal(bridge, recorder):
     await b.notify()
     recorder.kwin_report()
     assert seen.call_count == 2
+
+
+def test_a_change_outside_the_event_loop_schedules_nothing(clock):
+    emitted = []
+    status_signal = StatusSignal(lambda: emitted.append(1), monotonic=clock.monotonic)
+    status_signal()  # no running loop: e.g. a change reported while starting up
+    assert status_signal.pending is None and emitted == []
+
+
+async def test_a_failing_emission_is_swallowed(clock):
+    attempts = []
+
+    def emit():
+        attempts.append(1)
+        raise RuntimeError("bus gone")
+
+    status_signal = StatusSignal(emit, monotonic=clock.monotonic)
+    status_signal()
+    await asyncio.sleep(0.01)
+    assert attempts == [1] and status_signal.pending is None and status_signal.last == clock.monotonic()

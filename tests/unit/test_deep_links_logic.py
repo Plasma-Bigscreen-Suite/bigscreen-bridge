@@ -91,6 +91,24 @@ def test_invalid_links(uri):
         parse_uri(uri)
 
 
+@pytest.mark.parametrize(
+    ("uri", "code", "message"),
+    [
+        ("bigscreen://stremio/movie", "invalid_request", "Invalid Stremio URI path"),
+        ("bigscreen://stremio/episode/tt0944947", "invalid_request", "Invalid Stremio URI path"),
+        ("bigscreen://couchside/album/a/b", "invalid_request", "one path segment"),
+        ("bigscreen://flimmer/search/news", "unsupported", "channel ID"),
+        ("bigscreen://flimmer/channel", "unsupported", "channel ID"),
+        ("bigscreen://vacuumtube/video", "invalid_request", "one content ID"),
+        ("bigscreen://vacuumtube/video/a/b", "invalid_request", "one content ID"),
+    ],
+)
+def test_links_with_the_wrong_number_of_path_segments(uri, code, message):
+    with pytest.raises(BridgeError, match=message) as caught:
+        parse_uri(uri)
+    assert caught.value.code == code
+
+
 def test_desktop_entry_quotes_program_and_keeps_uri_as_one_field():
     entry = desktop_entry("/home/me/a path/bin/open")
     assert len(entry.splitlines()) == 8
