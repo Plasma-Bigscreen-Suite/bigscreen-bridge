@@ -197,6 +197,8 @@ INVALID = [
     ("glance_show", show(camera(type="camera", title=""))),
     ("glance_show", show(camera(type="camera", title="t" * 201))),
     ("glance_show", show({"type": "notification", "title": "x", "message": "m" * 501})),
+    ("glance_show", show({"type": "notification", "title": "x", "message": ""})),
+    ("glance_show", show({"type": "notification", "title": "t" * 201, "message": "m"})),
     ("glance_show", show({"type": "notification", "title": "x", "message": "line\nbreak"})),
     ("glance_show", show({"type": "notification", "title": "x", "icon": "../icon"})),
     ("glance_show", show({"type": "notification"})),
