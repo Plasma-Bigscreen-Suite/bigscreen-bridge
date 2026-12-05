@@ -406,7 +406,7 @@ class Recorder:
             "id": request_id[:ID_LIMIT] if isinstance(request_id, str) else None,
             "command": command if command in COMMANDS else (None if command is None else "unknown"),
             "app": app if app in APP_IDS else (None if app is None else "unknown"),
-            "transport": transport if transport in ("websocket", "mqtt") else "other",
+            "transport": transport if transport in ("websocket", "mqtt", "local") else "other",
             "started_at": self.now(),
             "finished_at": None,
             "ok": None,

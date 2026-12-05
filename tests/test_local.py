@@ -1,0 +1,348 @@
+"""The local interfaces on a private session bus, called by a second connection."""
+
+import asyncio
+import functools
+import json
+import logging
+
+import pytest
+from bigscreen_bridge.components import Components
+from bigscreen_bridge.local import (
+    CONTROL_COMMANDS,
+    ControlInterface,
+    InterruptionsInterface,
+    RequestsInterface,
+    envelope,
+)
+from bigscreen_bridge.sessions import SessionController
+from bigscreen_bridge.status import PATH
+from bigscreen_bridge.stremio import StremioHook
+from component_peers import until
+from dbus_next import Message, MessageType
+from dbus_next.aio import MessageBus
+from test_sessions import Registry
+
+AUTH = {"Authorization": "Bearer " + "a" * 48}
+BRIDGE = "org.bigscreen.Bridge"
+
+
+def playing():
+    return {"id": "mpris::1", "app": None, "state": "playing", "available": True, "role": "video"}
+
+
+@pytest.fixture
+async def local(bridge, bus, private_bus):
+    """The bridge's three interfaces exported as `serve()` does, and a caller on the same bus."""
+    b, http = bridge
+    b.components = Components(bus)
+    for name, hook in b.components.hooks.items():
+        await hook.subscribe()
+        hook.on_owner_lost = functools.partial(b.owner_lost, name)
+    b.sessions = SessionController(b, Registry({"mpris::1": playing()}))
+    await b.sessions.observe()
+    listing = b.sessions.listing
+    interruptions = InterruptionsInterface(b.interruption_begin, b.interruption_end, listing, b.owned)
+    bus.export(PATH, interruptions)
+    bus.export(PATH, ControlInterface(b.local))
+    bus.export(PATH, RequestsInterface(b.glance_request))
+    await bus.request_name(BRIDGE)
+    caller = await MessageBus(bus_address=private_bus).connect()
+
+    async def call(interface, member, *body):
+        signature = "".join("s" for _ in body)
+        message = Message(
+            destination=BRIDGE,
+            path=PATH,
+            interface=f"{BRIDGE}.{interface}",
+            member=member,
+            signature=signature,
+            body=list(body),
+        )
+        return await asyncio.wait_for(caller.call(message), 5)
+
+    yield b, http, call
+    caller.disconnect()
+
+
+async def start(b, peers, name):
+    peer = await peers(name)
+    hook = b.components.hooks[name]
+    await until(lambda: hook.owner is not None)
+    await hook.refresh()
+    return peer
+
+
+async def test_introspection_lists_exactly_the_contract(local, private_bus):
+    caller = await MessageBus(bus_address=private_bus).connect()
+    node = await caller.introspect(BRIDGE, PATH)
+    caller.disconnect()
+    found = {
+        interface.name: {
+            method.name: (
+                "".join(a.signature for a in method.in_args),
+                "".join(a.signature for a in method.out_args),
+            )
+            for method in interface.methods
+        }
+        for interface in node.interfaces
+        if interface.name.startswith(BRIDGE)
+    }
+    assert found == {
+        "org.bigscreen.Bridge.Interruptions": {
+            "Begin": ("ss", "s"),
+            "Guard": ("ss", "s"),
+            "End": ("s", ""),
+            "List": ("", "s"),
+        },
+        "org.bigscreen.Bridge.Control": {"Execute": ("s", "s")},
+        "org.bigscreen.Bridge.Requests": {"Glance": ("s", "s")},
+    }
+    assert not any(interface.properties for interface in node.interfaces if interface.name.startswith(BRIDGE))
+
+
+async def test_begin_from_an_owner_that_is_not_on_the_bus_is_an_error(local, peers):
+    b, _, call = local
+    reply = await call("Interruptions", "Begin", "glance", "camera")
+    assert reply.message_type == MessageType.ERROR
+    assert reply.error_name == "org.bigscreen.Bridge.Error.UnknownOwner"
+    reply = await call("Interruptions", "Guard", "home_assistant", "camera")
+    assert reply.error_name == "org.bigscreen.Bridge.Error.InvalidOwner"
+    await start(b, peers, "glance")
+    reply = await call("Interruptions", "Begin", "glance", "r" * 129)
+    assert reply.error_name == "org.freedesktop.DBus.Error.InvalidArgs"
+    assert b.sessions.interruptions == {} and b.sessions.mpris.calls == []
+
+
+async def test_begin_end_and_list_over_the_bus(local, peers):
+    b, _, call = local
+    await start(b, peers, "glance")
+    reply = await call("Interruptions", "Begin", "glance", "camera")
+    interruption = reply.body[0]
+    assert b.sessions.mpris.calls == [("mpris::1", "pause")]
+    listed = json.loads((await call("Interruptions", "List")).body[0])
+    assert listed == [{"id": interruption, "owner": "glance", "reason": "camera", "players": ["mpris::1"]}]
+    reply = await call("Interruptions", "End", interruption)
+    assert reply.message_type == MessageType.METHOD_RETURN and reply.body == []
+    assert b.sessions.mpris.calls == [("mpris::1", "pause"), ("mpris::1", "play")]
+    assert json.loads((await call("Interruptions", "List")).body[0]) == []
+    guard = (await call("Interruptions", "Guard", "glance", "tv-controls")).body[0]
+    assert b.sessions.interruptions[guard]["players"]["mpris::1"]["settled"] is False
+    await call("Interruptions", "End", guard)
+    assert len(b.sessions.mpris.calls) == 2
+
+
+async def test_clients_hear_about_the_pause(local, peers):
+    b, http, call = local
+    await start(b, peers, "ambient")
+    async with http.ws_connect("/ws", headers=AUTH) as ws:
+        await ws.receive_json()
+        await call("Interruptions", "Begin", "ambient", "idle")
+        frame = await asyncio.wait_for(ws.receive_json(), 5)
+    assert frame["type"] == "state" and frame["paused_by_bridge"] == ["mpris::1"]
+
+
+async def test_owner_leaving_the_bus_ends_its_interruptions(local, peers):
+    b, _, call = local
+    glance = await start(b, peers, "glance")
+    await call("Interruptions", "Begin", "glance", "camera")
+    glance.stop()  # crashed while holding a fullscreen overlay
+    await until(lambda: ("mpris::1", "play") in b.sessions.mpris.calls)
+    assert json.loads((await call("Interruptions", "List")).body[0]) == []
+
+
+async def test_owner_lost_without_sessions_does_nothing(bridge):
+    b, _ = bridge
+    b.owner_lost("glance")
+    assert b.background == set()
+
+
+async def test_a_failed_background_update_is_logged_by_class(bridge, caplog):
+    b, _ = bridge
+
+    async def broken():
+        raise ValueError("private detail")
+
+    with caplog.at_level(logging.WARNING, "bigscreen_bridge.server"):
+        b.later(broken())
+        await asyncio.sleep(0.01)
+    assert "Background update failed: ValueError" in caplog.text and "private detail" not in caplog.text
+    assert b.background == set()
+
+
+async def execute(call, request):
+    reply = await call("Control", "Execute", request if isinstance(request, str) else json.dumps(request))
+    return json.loads(reply.body[0])
+
+
+async def test_control_accepts_only_the_allow_list(local):
+    b, _, call = local
+    seen = []
+
+    async def record(request):
+        seen.append(request["command"])
+        return {}
+
+    b.execute = record
+    for command in sorted(CONTROL_COMMANDS):
+        reply = await execute(call, {"id": f"ok-{command}", "command": command})
+        assert reply == {"id": f"ok-{command}", "ok": True, "result": {}}
+    assert seen == sorted(CONTROL_COMMANDS) and len(seen) == 9
+    for command in ("screen_off", "open", "diagnostics", "pause_all", "glance_show", "interrupt_begin"):
+        reply = await execute(call, {"id": f"no-{command}", "command": command})
+        assert reply["ok"] is False and reply["error"]["code"] == "unsupported", command
+    assert len(seen) == 9
+
+
+async def test_control_uses_the_same_validation(local):
+    b, _, call = local
+    b.stremio = StremioHook(None, True)
+    reply = await execute(call, {"id": "s1", "command": "seek", "app": "stremio", "position": -1})
+    assert reply["error"]["code"] == "invalid_request"
+    reply = await execute(call, {"id": "f1", "command": "focus", "app": "kodi"})
+    assert reply["id"] == "f1" and reply["ok"] is False
+    assert reply["error"] == {"code": "not_found", "message": "Unknown application"}
+    reply = await execute(call, {"id": "v1", "command": "set_volume", "volume_level": 2})
+    assert reply["error"]["code"] == "unsupported"  # no audio module in this bridge
+
+
+async def test_control_answers_with_the_section_one_envelope(local):
+    _, _, call = local
+    reply = await execute(call, {"id": "g1", "command": "get_state"})
+    assert set(reply) == {"id", "ok", "result"} and reply["result"]["type"] == "state"
+    again = await execute(call, {"id": "g1", "command": "get_state"})
+    assert again == reply  # a repeated id returns the first reply
+    for bad in ("not json", json.dumps({"id": "x" * 20000, "command": "get_state"}), "[1]"):
+        reply = await execute(call, bad)
+        assert set(reply) == {"id", "ok", "error"}
+        assert reply["id"] == "" and reply["error"]["code"] == "invalid_request"
+
+
+@pytest.mark.parametrize(
+    "code,expected",
+    [
+        ("invalid_request", "invalid_request"),
+        ("unsupported", "unsupported"),
+        ("not_ready", "not_ready"),
+        ("busy", "busy"),
+        ("locked", "locked"),
+        ("untrusted", "untrusted"),
+        ("not_found", "not_found"),
+        ("timeout", "timeout"),
+        ("internal", "internal"),
+        ("internal_error", "internal"),
+        ("command_timeout", "timeout"),
+        ("readiness_timeout", "timeout"),
+        ("state_not_confirmed", "timeout"),
+        ("unknown_app", "not_found"),
+        ("not_installed", "not_found"),
+        ("launch_failed", "unavailable"),
+        ("window_manager_unavailable", "unavailable"),
+        ("focus_failed", "unavailable"),
+        ("music_assistant_required", "unavailable"),
+    ],
+)
+def test_envelope_maps_every_bridge_code(code, expected):
+    reply = envelope({"type": "result", "id": None, "ok": False, "error": {"code": code, "message": "m"}})
+    assert reply == {"id": "", "ok": False, "error": {"code": expected, "message": "m"}}
+    success = envelope({"type": "result", "id": "a", "ok": True, "result": {}})
+    assert success == {"id": "a", "ok": True, "result": {}}
+
+
+CAMERA_REQUEST = {
+    "request_id": "req-7",
+    "command": "show",
+    "arguments": {"content": {"type": "camera", "entity": "camera.front_door"}, "duration": 600},
+}
+
+
+async def glance(call, request):
+    reply = await call("Requests", "Glance", request if isinstance(request, str) else json.dumps(request))
+    return json.loads(reply.body[0])
+
+
+async def test_a_request_reaches_every_client_as_an_event(local, peers):
+    b, http, call = local
+    await start(b, peers, "glance")
+    async with (
+        http.ws_connect("/ws", headers=AUTH) as first,
+        http.ws_connect("/ws", headers=AUTH) as second,
+    ):
+        await first.receive_json()
+        await second.receive_json()
+        reply = await glance(call, CAMERA_REQUEST)
+        frames = [await asyncio.wait_for(ws.receive_json(), 5) for ws in (first, second)]
+    assert reply == {"id": "req-7", "ok": True, "result": {"delivered": True}}
+    for frame in frames:
+        assert set(frame) == {"type", "event", "at", "data"}
+        assert frame["type"] == "event" and frame["event"] == "glance_request"
+        assert frame["data"] == CAMERA_REQUEST and isinstance(frame["at"], float)
+
+
+async def test_a_request_with_no_client_is_unavailable(local, peers):
+    b, _, call = local
+    assert (await glance(call, CAMERA_REQUEST))["error"]["code"] == "unsupported"  # Glance is not running
+    await start(b, peers, "glance")
+    reply = await glance(call, CAMERA_REQUEST)
+    assert reply["id"] == "req-7" and reply["error"]["code"] == "unavailable"
+
+
+async def test_an_invalid_request_is_not_broadcast(local, peers):
+    b, http, call = local
+    await start(b, peers, "glance")
+    with_url = {**CAMERA_REQUEST, "arguments": {"content": {"type": "image", "url": "https://x.example/"}}}
+    async with http.ws_connect("/ws", headers=AUTH) as ws:
+        await ws.receive_json()
+        assert (await glance(call, with_url))["error"]["code"] == "invalid_request"
+        assert (await glance(call, "{"))["id"] == ""
+        assert (await glance(call, "x" * 20000))["error"]["code"] == "invalid_request"
+        reply = await glance(call, {**CAMERA_REQUEST, "request_id": "r" * 129})
+        assert reply["id"] == "" and reply["error"]["code"] == "invalid_request"
+        assert (await glance(call, ["camera.front_door"]))["error"]["code"] == "invalid_request"
+        with pytest.raises(TimeoutError):
+            await asyncio.wait_for(ws.receive_json(), 0.2)
+
+
+async def test_interrupt_begin_and_end_over_the_websocket(local):
+    b, http, _ = local
+    async with http.ws_connect("/ws", headers=AUTH) as ws:
+        await ws.receive_json()
+        await ws.send_json({"id": "i1", "command": "interrupt_begin", "reason": "doorbell"})
+        frames = [await asyncio.wait_for(ws.receive_json(), 5) for _ in range(2)]
+        reply = next(frame for frame in frames if frame["type"] == "result")
+        interruption = reply["result"]["interruption_id"]
+        assert reply["ok"] and set(reply["result"]) == {"interruption_id"}
+        assert b.sessions.listing() == [
+            {"id": interruption, "owner": "home_assistant", "reason": "doorbell", "players": ["mpris::1"]}
+        ]
+        await ws.send_json({"id": "i2", "command": "interrupt_begin", "owner": "glance"})
+        refused = await asyncio.wait_for(ws.receive_json(), 5)
+        assert refused["error"]["code"] == "invalid_request"
+        await ws.send_json({"id": "i3", "command": "interrupt_end", "interruption_id": 7})
+        assert (await asyncio.wait_for(ws.receive_json(), 5))["error"]["code"] == "invalid_request"
+        await ws.send_json({"id": "i4", "command": "interrupt_end", "interruption_id": interruption})
+        frames = [await asyncio.wait_for(ws.receive_json(), 5) for _ in range(2)]
+    assert {"type": "result", "id": "i4", "ok": True, "result": {}} in frames
+    assert b.sessions.mpris.calls == [("mpris::1", "pause"), ("mpris::1", "play")]
+    assert b.sessions.listing() == []
+
+
+async def test_interruptions_need_the_sessions_module(bridge):
+    b, http = bridge
+    async with http.ws_connect("/ws", headers=AUTH) as ws:
+        await ws.receive_json()
+        for request in (
+            {"id": "a", "command": "interrupt_begin"},
+            {"id": "b", "command": "interrupt_end", "interruption_id": "x"},
+        ):
+            await ws.send_json(request)
+            assert (await ws.receive_json())["error"]["code"] == "unsupported"
+    assert not b.owned("glance")
+
+
+async def test_local_commands_are_recorded_with_their_transport(local, recorder):
+    b, _, call = local
+    b.diagnostics = recorder
+    await execute(call, {"id": "l1", "command": "get_state"})
+    assert [(row["command"], row["transport"]) for row in recorder.to_dict(b)["commands"]] == [
+        ("get_state", "local")
+    ]

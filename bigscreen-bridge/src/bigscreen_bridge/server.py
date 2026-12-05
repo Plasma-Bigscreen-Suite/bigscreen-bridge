@@ -4,12 +4,14 @@ import argparse
 import asyncio
 import contextlib
 import copy
+import functools
 import getpass
 import hmac
 import json
 import logging
 import signal
 import socket
+import time
 from collections import OrderedDict
 from dataclasses import dataclass
 from datetime import datetime
@@ -24,6 +26,7 @@ from .audio import AudioManager
 from .autopause import MusicAutoPause
 from .component_commands import COMMANDS as COMPONENT_COMMANDS
 from .component_commands import validate as validate_component
+from .component_commands import validate_request
 from .components import FEATURES, Components
 from .config import load_config
 from .couchside import KINDS, CouchsideHook, validate_content
@@ -35,6 +38,15 @@ from .hooks import validate_page
 from .kwin import KWin
 from .lights import COMMANDS as LIGHT_COMMANDS
 from .lights import Lights
+from .local import (
+    CONTROL_COMMANDS,
+    REQUEST_LIMIT,
+    ControlInterface,
+    InterruptionsInterface,
+    RequestsInterface,
+    envelope,
+    refusal,
+)
 from .mpris import MprisRegistry
 from .mqtt import MqttLink
 from .mqtt import settings as mqtt_settings
@@ -195,6 +207,8 @@ class Bridge:
         self.sendspin = None
         self.auto_pause = None
         self.components = None  # Glance, Ambient and Assist; set by serve()
+        self.local_cache = OrderedDict()  # request ids of org.bigscreen.Bridge.Control
+        self.background = set()
 
     def hook(self, app_id, enabled=True):
         hook = getattr(self, app_id, None) if app_id in ADAPTERS else None
@@ -333,6 +347,83 @@ class Bridge:
                 await publish()
             except Exception as exc:  # a secondary transport must not block WebSocket clients
                 LOG.warning("State publisher failed: %s", type(exc).__name__)
+
+    async def broadcast(self, frame):
+        await asyncio.gather(*(self.send(client, frame) for client in list(self.clients)))
+
+    def later(self, coroutine):
+        """Run `coroutine` without waiting for it; a failure is logged by class name only."""
+        task = asyncio.create_task(coroutine)
+        self.background.add(task)
+        task.add_done_callback(self._background_done)
+
+    def _background_done(self, task):
+        self.background.discard(task)
+        if not task.cancelled() and task.exception() is not None:
+            LOG.warning("Background update failed: %s", type(task.exception()).__name__)
+
+    def owned(self, name):
+        """Whether component `name` is on the session bus."""
+        return self.components is not None and self.components.hooks[name].owner is not None
+
+    async def interruption_begin(self, owner, reason, pause=True):
+        if not self.sessions:
+            raise BridgeError("unsupported", "Media sessions are unavailable")
+        interruption_id = await self.sessions.begin(owner, reason, pause)
+        # The reply must not wait for clients; they hear about the pauses once they are done.
+        self.later(self._notify_after(self.sessions.interruptions[interruption_id]["task"]))
+        return interruption_id
+
+    async def _notify_after(self, task):
+        await asyncio.wait({task})
+        await self.notify()
+
+    async def interruption_end(self, interruption_id):
+        if not self.sessions:
+            raise BridgeError("unsupported", "Media sessions are unavailable")
+        await self.sessions.end(interruption_id)
+        await self.notify()
+
+    def owner_lost(self, name):
+        """A component left the bus: end its interruptions so it never leaves the TV paused."""
+        if self.sessions:
+            self.later(self.interruption_end_owner(name))
+
+    async def interruption_end_owner(self, name):
+        await self.sessions.end_owner(name)
+        await self.notify()
+
+    async def local(self, payload):
+        """`org.bigscreen.Bridge.Control.Execute`: the allow-listed commands, in the section 1 envelope."""
+        if len(payload.encode()) > REQUEST_LIMIT:
+            return json.dumps(refusal("invalid_request", "The request is larger than 16 KiB"))
+        response = await self.handle(payload, self.local_cache, transport="local", allowed=CONTROL_COMMANDS)
+        return json.dumps(envelope(response))
+
+    async def glance_request(self, payload):
+        """`org.bigscreen.Bridge.Requests.Glance`: pass a camera request on to Home Assistant."""
+        request_id = ""
+        try:
+            if len(payload.encode()) > REQUEST_LIMIT:
+                raise BridgeError("invalid_request", "The request is larger than 16 KiB")
+            try:
+                data = json.loads(payload)
+            except json.JSONDecodeError as exc:
+                raise BridgeError("invalid_request", "Expected a JSON object") from exc
+            given = data.get("request_id") if isinstance(data, dict) else None
+            if isinstance(given, str) and 1 <= len(given) <= 128:
+                request_id = given
+            if not self.owned("glance") or self.components.hooks["glance"].state is None:
+                raise BridgeError("unsupported", "Glance is not running")
+            data = validate_request(data, self.components.hooks["glance"].state)
+            if not self.clients:
+                raise BridgeError("unavailable", "No Home Assistant client is connected")
+            await self.broadcast(
+                {"type": "event", "event": "glance_request", "at": round(time.time(), 3), "data": data}
+            )
+        except BridgeError as exc:
+            return json.dumps(refusal(exc.code, str(exc), request_id))
+        return json.dumps({"id": request_id, "ok": True, "result": {"delivered": True}})
 
     async def send(self, client, data):
         try:
@@ -557,6 +648,18 @@ class Bridge:
             return result
         if command in COMPONENT_COMMANDS:
             return await self.component_command(request)
+        if command in ("interrupt_begin", "interrupt_end"):
+            # The owner is always Home Assistant; `id` is the request's own id.
+            argument = "reason" if command == "interrupt_begin" else "interruption_id"
+            if request.keys() - {"id", "command", argument}:
+                raise BridgeError("invalid_request", "Unexpected command arguments")
+            if command == "interrupt_begin":
+                interruption_id = await self.interruption_begin("home_assistant", request.get("reason", ""))
+                return {"interruption_id": interruption_id}
+            if not isinstance(request.get("interruption_id"), str):
+                raise BridgeError("invalid_request", "An interruption id is required")
+            await self.interruption_end(request["interruption_id"])
+            return {}
         if command == "diagnostics":
             if request.keys() - {"id", "command"}:
                 raise BridgeError("invalid_request", "Unexpected command arguments")
@@ -628,10 +731,11 @@ class Bridge:
             }
         return self.snapshot()
 
-    async def handle(self, payload, cache, transport="websocket"):
+    async def handle(self, payload, cache, transport="websocket", allowed=None):
         """Run one JSON request from any transport and return its acknowledgement.
 
-        `cache` is the caller's per-connection memory that makes retries idempotent.
+        `cache` is the caller's per-connection memory that makes retries idempotent; `allowed`,
+        when given, is the only commands this transport may run.
         """
         request_id = None
         data = None
@@ -644,6 +748,8 @@ class Bridge:
             if not isinstance(request_id, str) or not 1 <= len(request_id) <= 128:
                 request_id = None
                 raise BridgeError("invalid_request", "A request ID is required")
+            if allowed is not None and data.get("command") not in allowed:
+                raise BridgeError("unsupported", "This command is not available here")
             if request_id in cache and data == cache[request_id][0]:
                 return cache[request_id][1]  # a retry: answered and recorded once already
             entry = self.diagnostics.command_started(request_id, data, transport)
@@ -814,6 +920,17 @@ async def serve(config_path, diagnostics=None):
         mpris = MprisRegistry(wm.bus)
         bridge.sessions = SessionController(bridge, mpris)
         mpris.changed = bridge.sessions.transition
+        # Local interfaces for programs on the TV, on the same object as Status.
+        wm.bus.export(
+            STATUS_PATH,
+            InterruptionsInterface(
+                bridge.interruption_begin, bridge.interruption_end, bridge.sessions.listing, bridge.owned
+            ),
+        )
+        wm.bus.export(STATUS_PATH, ControlInterface(bridge.local))
+        wm.bus.export(STATUS_PATH, RequestsInterface(bridge.glance_request))
+        for name, hook in bridge.components.hooks.items():
+            hook.on_owner_lost = functools.partial(bridge.owner_lost, name)
 
         # Applications and MPRIS players announce their own changes; the timer is only a
         # safety net, plus the sole source for hooks that never announce anything.
