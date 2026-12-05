@@ -4,7 +4,6 @@ import asyncio
 import json
 import logging
 from collections import OrderedDict
-from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
@@ -13,7 +12,7 @@ from bigscreen_bridge import diagnostics as diag_module
 from bigscreen_bridge import discovery
 from bigscreen_bridge.adapters import APPS, BridgeError
 from bigscreen_bridge.couchside import CouchsideHook
-from bigscreen_bridge.diagnostics import COMMAND_LIMIT, WARNING_LIMIT, Recorder, close_reason, utc
+from bigscreen_bridge.diagnostics import COMMAND_LIMIT, WARNING_LIMIT, Recorder
 from bigscreen_bridge.flimmer import FlimmerHook
 from bigscreen_bridge.kwin import Receiver
 from bigscreen_bridge.mqtt import MqttLink, settings
@@ -42,12 +41,6 @@ def stremio(recorder, state=STREMIO_STATE):
     hook.recorder = recorder
     hook.request = AsyncMock(return_value=state)
     return hook
-
-
-def test_time_format_is_utc_milliseconds_with_z():
-    moment = datetime(2026, 11, 17, 18, 42, 0, 123456, tzinfo=timezone(timedelta(hours=2)))
-    assert utc(moment) == "2026-11-17T16:42:00.123Z"
-    assert Recorder().now().endswith("Z") and len(Recorder().now()) == len("2026-11-17T16:42:00.123Z")
 
 
 async def test_service_kwin_and_health(bridge, recorder, clock):
@@ -90,16 +83,6 @@ async def test_websocket_connect_and_close_reasons(bridge, recorder, clock):
         w["message"] == "WebSocket client closed (normal)" and w["level"] == "INFO"
         for w in recorder.to_dict(b)["warnings"]
     )
-
-
-def test_close_reason_mapping():
-    def ws(code=None, exc=None):
-        return SimpleNamespace(close_code=code, exception=lambda: exc)
-
-    assert close_reason(ws(1006, TimeoutError("No PONG"))) == "heartbeat_timeout"
-    assert close_reason(ws(1000)) == close_reason(ws(1001)) == "normal"
-    assert close_reason(ws(1006, ConnectionResetError())) == "connection_lost"
-    assert close_reason(ws(None), unexpected=True) == "unexpected_message"
 
 
 async def test_send_timeout_is_the_reason_the_bridge_dropped_a_client(bridge):

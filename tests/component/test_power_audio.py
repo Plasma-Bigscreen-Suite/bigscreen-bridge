@@ -2,8 +2,8 @@ from types import SimpleNamespace
 
 import pytest
 from bigscreen_bridge.adapters import BridgeError
-from bigscreen_bridge.audio import AudioManager, parse_streams, parse_volume
-from bigscreen_bridge.power import PowerManager, blocked_inhibitors, parse_dpms
+from bigscreen_bridge.audio import AudioManager
+from bigscreen_bridge.power import PowerManager
 from dbus_next import MessageType, Variant
 
 
@@ -71,17 +71,6 @@ def power():
     return manager, bus, display
 
 
-def test_dpms_and_inhibitors_keep_display_and_machine_distinct():
-    assert parse_dpms("dpms mode for screen HDMI-A-1: off\n")["display_on"] is False
-    assert not parse_dpms("not supported")["supported"]
-    rows = [
-        ["handle-power-key:handle-suspend-key", "PowerDevil", "handles keys", "block", 1000, 1],
-        ["sleep", "NetworkManager", "drain", "delay", 0, 2],
-        ["sleep:shutdown", "Recorder", "recording", "block", 1000, 3],
-    ]
-    assert [row["who"] for row in blocked_inhibitors(rows, "sleep")] == ["Recorder"]
-
-
 async def test_power_checks_authorization_and_inhibitors_before_fixed_logind_method():
     manager, bus, _ = power()
     await manager.initialize()
@@ -138,22 +127,6 @@ async def test_power_signal_sender_and_busy_state():
     with pytest.raises(BridgeError) as error:
         await manager.submit_system("shutdown")
     assert error.value.code == "busy"
-
-
-def test_audio_parser_does_not_equate_uncorked_stream_with_nonzero_audio():
-    assert parse_volume("Volume: 0.50 [MUTED]\n")["muted"] is True
-    rows = [
-        {
-            "index": 1,
-            "corked": False,
-            "mute": False,
-            "volume": {"front-left": {"value_percent": "50%"}},
-            "properties": {"application.id": "org.sendspin.cli", "application.name": "Sendspin"},
-        }
-    ]
-    stream = parse_streams(rows)[0]
-    assert stream["role"] == "sendspin" and stream["app"] == "couchside"
-    assert stream["stream_active"] is True and stream["producing_audio"] is None
 
 
 async def test_explicit_global_volume_and_mute_are_confirmed_without_toggle():

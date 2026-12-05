@@ -5,15 +5,12 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 import pytest
-from bigscreen_bridge.adapters import APPS, BridgeError
+from bigscreen_bridge.adapters import BridgeError
 from bigscreen_bridge.flimmer import FlimmerHook
 from bigscreen_bridge.server import ADAPTERS
 from bigscreen_bridge.sessions import SessionController
 from bigscreen_bridge.stremio import BUS_NAME, OBJECT_PATH, StremioHook
-from custom_components.bigscreen_bridge.media_player import BigscreenPlayer
 from dbus_next import MessageType
-from homeassistant.components.media_player import MediaPlayerEntityFeature, MediaPlayerState
-from homeassistant.exceptions import HomeAssistantError
 
 
 def signal(**fields):
@@ -153,80 +150,6 @@ async def test_flimmer_hook_shares_the_base_control_path():
     )
     with pytest.raises(BridgeError, match="does not support"):
         await native.control("two", "pause")
-
-
-async def test_device_player_owns_system_volume_and_display(bridge):
-    b, _ = bridge
-    b.wm.windows = [{"id": "youtube", "desktop": APPS[3].flatpak, "active": True}]
-    b.vacuumtube = SimpleNamespace(
-        enabled=True,
-        content_types=["video"],
-        refresh=AsyncMock(),
-        state={
-            "ready": True,
-            "capabilities": ["pause", "volume_set"],
-            "media": {"state": "playing", "volume": 0.9, "muted": False},
-        },
-    )
-    data = b.snapshot()
-    data["audio"] = {
-        "available": True,
-        "capabilities": ["mute", "unmute", "set_volume"],
-        "volume": 0.4,
-        "muted": True,
-    }
-    data["power"] = {"capabilities": ["screen_off", "screen_on"], "display": {"display_on": True}}
-    coordinator = SimpleNamespace(
-        data=data, last_update_success=True, config_entry=None, async_contexts=lambda: (), command=AsyncMock()
-    )
-    device, app = BigscreenPlayer(coordinator), BigscreenPlayer(coordinator, "vacuumtube")
-    assert device.volume_level == 0.4 and device.is_volume_muted is True and app.volume_level == 0.9
-    wanted = (
-        MediaPlayerEntityFeature.VOLUME_SET
-        | MediaPlayerEntityFeature.VOLUME_MUTE
-        | MediaPlayerEntityFeature.TURN_OFF
-        | MediaPlayerEntityFeature.TURN_ON
-    )
-    assert device.supported_features & wanted == wanted
-    assert not app.supported_features & MediaPlayerEntityFeature.TURN_OFF
-    await device.async_set_volume_level(0.2)
-    coordinator.command.assert_awaited_with("set_volume", volume_level=0.2)
-    await device.async_mute_volume(False)
-    coordinator.command.assert_awaited_with("unmute")
-    await device.async_turn_off()
-    coordinator.command.assert_awaited_with("screen_off")
-    await app.async_set_volume_level(0.3)
-    coordinator.command.assert_awaited_with("volume_set", app="vacuumtube", volume_level=0.3)
-    with pytest.raises(HomeAssistantError):
-        await app.async_turn_off()
-    assert device.state == MediaPlayerState.PLAYING
-    data["power"]["display"]["display_on"] = False
-    assert device.state == MediaPlayerState.OFF and app.state == MediaPlayerState.PLAYING
-    data["audio"] = {"available": False, "capabilities": []}
-    assert not device.supported_features & MediaPlayerEntityFeature.VOLUME_SET
-
-
-def test_position_ticks_are_not_state_changes():
-    from bigscreen_bridge.server import significant
-
-    def snap(position, stamp, state="playing", **extra):
-        media = {"state": state, "position": position, "updated_at": stamp, "title": "T", **extra}
-        return {
-            "apps": [{"id": "stremio", "media": media}],
-            "sessions": [{"id": "app:stremio", "media": dict(media)}],
-        }
-
-    base = significant(snap(10, "2026-11-16T12:00:10Z"))
-    assert base == significant(snap(12, "2026-11-16T12:00:12.000Z"))  # normal progress
-    assert base != significant(snap(60, "2026-11-16T12:00:12Z"))  # a seek
-    assert base != significant(snap(12, "2026-11-16T12:00:12Z", title="Next"))  # new content
-    assert base != significant(snap(12, "2026-11-16T12:00:12Z", state="paused"))
-    idle = significant(snap(0, "2026-11-16T12:00:10Z", state="idle"))
-    assert idle == significant(snap(0, "2026-11-16T12:00:12Z", state="idle"))  # timestamp churn
-    assert significant(snap(5, None)) == significant(snap(7, None))  # MPRIS: no anchor
-    original = snap(10, "2026-11-16T12:00:10Z")
-    significant(original)
-    assert original["apps"][0]["media"]["updated_at"]  # input untouched
 
 
 async def test_vacuumtube_follows_its_chromium_mpris_player():

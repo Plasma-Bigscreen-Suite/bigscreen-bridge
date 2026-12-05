@@ -16,7 +16,7 @@ from bigscreen_bridge import kwin as kwin_module
 from bigscreen_bridge import runtime_io
 from bigscreen_bridge.adapters import BridgeError
 from bigscreen_bridge.kwin import KWin, Receiver
-from bigscreen_bridge.mpris import MprisRegistry, media_state
+from bigscreen_bridge.mpris import MprisRegistry
 from dbus_next import Message, MessageType, Variant
 from dbus_next.constants import RequestNameReply
 
@@ -287,11 +287,6 @@ class ReplyBus:
         return self.reply
 
 
-def test_unwrap_nested_variants():
-    value = Variant("a{sv}", {"a": Variant("as", ["x", "y"]), "b": Variant("v", Variant("i", 3))})
-    assert runtime_io.unwrap([value, (Variant("s", "z"),)]) == [{"a": ["x", "y"], "b": 3}, ["z"]]
-
-
 @pytest.mark.parametrize(
     "bus,code",
     [
@@ -340,42 +335,6 @@ async def test_desktop_environment_without_systemd(monkeypatch):
     monkeypatch.setenv("KEEP_ME", "1")
     env = await runtime_io.desktop_environment(None)
     assert env["KEEP_ME"] == "1"
-
-
-# --- MPRIS ------------------------------------------------------------------------------
-
-
-@pytest.mark.parametrize(
-    "status,expected",
-    [
-        ("Playing", "playing"),
-        ("Paused", "paused"),
-        ("Stopped", "idle"),
-        ("Weird", "unknown"),
-        (None, "unknown"),
-    ],
-)
-def test_every_playback_status_maps(status, expected):
-    from bigscreen_bridge.mpris import STATES
-
-    assert STATES.get(status, "unknown") == expected
-
-
-def test_media_state_drops_bad_metadata_and_never_exposes_urls():
-    state = media_state(
-        {
-            "Metadata": {
-                "xesam:title": "T" * 3000,
-                "mpris:length": 2_000_000,
-                "xesam:url": "file:///home/private.mkv",
-            },
-            "Position": 1_000_000,
-        }
-    )
-    assert len(state["title"]) == 2048 and state["duration"] == 2 and state["position"] == 1
-    assert "file://" not in json.dumps(state)
-    bad = media_state({"Metadata": "nonsense", "Position": -5})
-    assert bad["title"] == "" and "position" not in bad and "duration" not in bad
 
 
 class FakeMpris:

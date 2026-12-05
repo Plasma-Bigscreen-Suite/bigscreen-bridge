@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-SCRIPT = Path(__file__).resolve().parent.parent / "scripts" / "release_version.py"
+SCRIPT = Path(__file__).resolve().parents[2] / "scripts" / "release_version.py"
 spec = importlib.util.spec_from_file_location("release_version", SCRIPT)
 release_version = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(release_version)

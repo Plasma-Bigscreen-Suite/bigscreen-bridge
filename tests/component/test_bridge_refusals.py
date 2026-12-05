@@ -364,11 +364,3 @@ async def test_an_app_that_hangs_runs_out_the_commands_own_deadline():
     hook.timeouts = {"open": 0.05}
     async with asyncio.timeout(2):  # the hook's deadline, not this one, must end it
         await refused(hook.request("open"), hook.timeout_code)
-
-
-def test_now_playing_takes_no_item():
-    from bigscreen_bridge.couchside import validate_content
-
-    with pytest.raises(BridgeError) as raised:
-        validate_content("now_playing", "library://track/1")
-    assert raised.value.code == "invalid_request"

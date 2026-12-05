@@ -365,7 +365,7 @@ async def test_status_screen_fixtures_have_the_real_shape(lights):
     module, *_ = lights
     await module.refresh()
     spec = importlib.util.spec_from_file_location(
-        "make_fixtures", Path(__file__).parents[1] / "bigscreen-status" / "tools" / "make_fixtures.py"
+        "make_fixtures", Path(__file__).parents[2] / "bigscreen-status" / "tools" / "make_fixtures.py"
     )
     tool = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(tool)

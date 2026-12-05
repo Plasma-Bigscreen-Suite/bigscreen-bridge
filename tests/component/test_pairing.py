@@ -7,7 +7,7 @@ import stat
 
 import pytest
 from bigscreen_bridge.adapters import BridgeError
-from bigscreen_bridge.pairing import ALPHABET, LIFETIME, MAX_FAILURES, Pairing, normalize
+from bigscreen_bridge.pairing import LIFETIME, MAX_FAILURES, Pairing
 from bigscreen_bridge.status import PAIRING_INTERFACE, PairingInterface
 
 AUTH = {"Authorization": "Bearer " + "a" * 48}
@@ -16,13 +16,6 @@ AUTH = {"Authorization": "Bearer " + "a" * 48}
 @pytest.fixture
 def pairing(tmp_path, clock):
     return Pairing(tmp_path / "clients.json", clock=lambda: clock().timestamp(), monotonic=clock.monotonic)
-
-
-def test_codes_are_readable_and_typing_is_forgiving():
-    assert not set("0O1IlU") & set(ALPHABET)
-    assert normalize("7kq4-mxd2") == normalize(" 7KQ4 MXD2 ") == "7KQ4MXD2"
-    for bad in ("7KQ4-MXD", "7KQ4-MXD0", "OOOOOOOO", None, 12345678, "x" * 40):
-        assert normalize(bad) is None
 
 
 def test_a_code_stays_available_until_something_pairs(pairing, clock):

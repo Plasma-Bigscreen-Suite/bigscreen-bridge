@@ -2,44 +2,10 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
-from bigscreen_bridge.adapters import APPS, BridgeError
-from bigscreen_bridge.stremio import validate_content, validate_seek
+from bigscreen_bridge.adapters import APPS
 from custom_components.bigscreen_bridge.media_player import BigscreenPlayer
 from homeassistant.components.media_player import MediaPlayerEntityFeature, MediaPlayerState
 from homeassistant.exceptions import HomeAssistantError
-
-
-@pytest.mark.parametrize(
-    "kind,value",
-    [
-        ("movie", "tt0133093"),
-        ("series", "kitsu:42"),
-        ("episode", {"series_id": "tt0944947", "video_id": "tt0944947:1:2"}),
-    ],
-)
-def test_content_contract(kind, value):
-    assert validate_content(kind, value) == (kind, value)
-
-
-@pytest.mark.parametrize(
-    "kind,value",
-    [
-        ("movie", "https://example.org"),
-        ("movie", "tt1/../a"),
-        ("episode", {"series_id": "tt1", "video_id": "tt1:1:2", "url": "file:///tmp/movie"}),
-        ("episode", "tt1:1:2"),
-        ("unknown", "tt1"),
-    ],
-)
-def test_invalid_content_contract(kind, value):
-    with pytest.raises(BridgeError):
-        validate_content(kind, value)
-
-
-@pytest.mark.parametrize("position", [-1, float("nan"), float("inf"), True, "5", 10**400])
-def test_invalid_seek(position):
-    with pytest.raises(BridgeError):
-        validate_seek(position)
 
 
 def hook():
@@ -65,39 +31,6 @@ def hook():
         open=AsyncMock(return_value={"delivery": "detail", "type": "movie", "id": "tt123"}),
         control=AsyncMock(return_value={"command": "pause"}),
     )
-
-
-async def test_stremio_snapshot_and_controls(bridge):
-    b, _ = bridge
-    b.stremio = hook()
-    b.wm.windows = [{"id": "stremio", "desktop": APPS[1].flatpak, "active": True}]
-    state = b.snapshot()
-    app = next(a for a in state["apps"] if a["id"] == "stremio")
-    assert app["state"] == "playing" and app["media"]["title"] == "Episode"
-    assert app["capabilities"] == ["focus", "play", "pause", "stop", "seek"]
-    await b.execute({"id": "pause", "command": "pause", "app": "stremio"})
-    b.stremio.control.assert_awaited_once_with("pause", "pause")
-    result = await b.execute(
-        {"id": "movie", "command": "open", "app": "stremio", "content_type": "movie", "content_id": "tt123"}
-    )
-    assert result["delivery"] == "detail"
-    b.stremio.open.assert_awaited_once_with("movie", "movie", "tt123", False)
-    b.stremio.state["media"] = {"state": "idle"}
-    assert next(a for a in b.snapshot()["apps"] if a["id"] == "stremio")["capabilities"] == ["focus"]
-
-
-async def test_stremio_bad_content_and_seek_never_touch_player(bridge):
-    b, _ = bridge
-    b.stremio = hook()
-    for req in [
-        dict(id="one", command="open", app="stremio", content_type="movie", content_id="https://evil"),
-        dict(id="two", command="seek", app="stremio", position=-1),
-    ]:
-        with pytest.raises(BridgeError):
-            await b.execute(req)
-    b.stremio.control.assert_not_awaited()
-    b.stremio.open.assert_not_awaited()
-    assert not b.wm.focused
 
 
 async def test_native_entity_metadata_flags_and_owner_switch(bridge):

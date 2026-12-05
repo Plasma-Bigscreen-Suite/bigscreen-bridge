@@ -16,8 +16,8 @@ import pytest
 from bigscreen_bridge import audio as audio_module
 from bigscreen_bridge import open_link, server, update
 from bigscreen_bridge.adapters import BridgeError
-from bigscreen_bridge.audio import AudioManager, identify_app, parse_streams, parse_volume, process_app_id
-from bigscreen_bridge.power import PowerManager, blocked_inhibitors, network_inventory, parse_dpms
+from bigscreen_bridge.audio import AudioManager, identify_app, process_app_id
+from bigscreen_bridge.power import PowerManager, network_inventory
 from dbus_next import MessageType, Variant
 
 # --- audio ------------------------------------------------------------------------------
@@ -41,30 +41,6 @@ def test_identify_app_by_flatpak_process(monkeypatch):
     assert identify_app("", "", 42) == "stremio"
     assert identify_app("org.sendspin.cli") == "couchside"
     assert identify_app("unknown.App", "Something") is None
-
-
-@pytest.mark.parametrize("text", ["", "Volume: loud", "Volume: 0.4 [MUTED] extra"])
-def test_unreadable_volume(text):
-    with pytest.raises(BridgeError):
-        parse_volume(text)
-
-
-def test_streams_skip_malformed_rows():
-    rows = [
-        "not a row",
-        {"properties": "nope"},
-        {"properties": {}, "index": "x"},
-        {
-            "properties": {"application.name": "VLC"},
-            "index": 3,
-            "corked": False,
-            "mute": False,
-            "volume": {"front-left": {"value_percent": "50%"}},
-        },
-    ]
-    assert parse_streams({"not": "a list"}) == []
-    (stream,) = parse_streams(rows)
-    assert stream["index"] == 3 and stream["volume"] == 0.5 and stream["stream_active"] is True
 
 
 class Runner:
@@ -133,26 +109,6 @@ async def test_a_sink_that_ignores_the_change_is_only_accepted():
     manager = AudioManager(Runner(obey=False), wpctl="wpctl", pactl="pactl")
     result = await manager.execute("set_volume", 0.9)
     assert result["status"] == "accepted" and result["completion_confirmed"] is False
-
-
-# --- display power, logind and the screen locker ----------------------------------------
-
-
-def test_dpms_parsing():
-    assert parse_dpms("garbage") == {"supported": False, "outputs": {}, "display_on": None}
-    state = parse_dpms("dpms mode for screen HDMI-A-1: off\ndpms mode for screen DP-1: on\n")
-    assert state["display_on"] is True and state["outputs"] == {"HDMI-A-1": "off", "DP-1": "on"}
-
-
-def test_only_blocking_inhibitors_for_the_operation_count():
-    rows = [
-        ["sleep:shutdown", "Updater", "Installing", "block"],
-        ["sleep", "Player", "Playing", "delay"],
-        ["idle", "Video", "Watching", "block"],
-        ["short"],
-    ]
-    assert [row["who"] for row in blocked_inhibitors(rows, "shutdown")] == ["Updater"]
-    assert [row["who"] for row in blocked_inhibitors(rows, "sleep")] == ["Updater"]
 
 
 def test_network_inventory_skips_loopback_and_bad_addresses(tmp_path):
@@ -248,13 +204,6 @@ def power(bus=None, screen=None, allowed=("suspend",), clock=None, **kwargs):
         clock=clock or (lambda: next(ticks)),
         **kwargs,
     )
-
-
-def test_unknown_allowed_actions_are_a_configuration_error():
-    with pytest.raises(ValueError):
-        PowerManager(None, None, {"allowed_system_actions": ["format_disk"]})
-    with pytest.raises(ValueError):
-        PowerManager(None, None, {"allowed_system_actions": "suspend"})
 
 
 async def test_capabilities_follow_configuration_authorization_and_inhibitors():

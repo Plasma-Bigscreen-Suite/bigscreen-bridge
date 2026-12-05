@@ -16,7 +16,7 @@ from bigscreen_bridge.server import Bridge
 from bigscreen_bridge.stremio import StremioHook
 from bigscreen_bridge.vacuumtube import VacuumTubeHook
 
-FIXTURES = Path(__file__).resolve().parents[1] / "bigscreen-status" / "fixtures"
+FIXTURES = Path(__file__).resolve().parents[2] / "bigscreen-status" / "fixtures"
 INDEX = json.loads((FIXTURES / "index.json").read_text())
 
 
