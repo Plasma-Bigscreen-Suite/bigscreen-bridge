@@ -1,6 +1,6 @@
 #!/bin/sh
 # Run the Bridge Status key tests, each file on its own private session bus:
-#   tst_live.qml, tst_live_back.qml  against the stand-in bridge (fake_status.py)
+#   tst_live.qml, tst_live_back.qml, tst_update.qml  against the stand-in bridge (fake_status.py)
 #   tst_nostatus.qml                 against a stand-in without the Status interface
 #   tst_absent.qml                   with no bridge at all
 #   tst_fixtures.qml                 fixture mode (no bus needed)
@@ -10,6 +10,7 @@ set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 export QT_QPA_PLATFORM=offscreen QML_XHR_ALLOW_FILE_READ=1 QT_QUICK_BACKEND=software
 calls=/tmp/bigscreen-status-calls
+mkdir -p /tmp/bigscreen-status-shots   # tst_update.qml saves a picture of each Update state here
 runner=$(command -v qmltestrunner6 || command -v qmltestrunner || echo /usr/lib/qt6/bin/qmltestrunner)
 status=0
 
@@ -53,6 +54,7 @@ run() { # test file, stand-in mode: live | no-status | none
 
 run tst_live.qml live
 run tst_live_back.qml live
+run tst_update.qml live
 run tst_nostatus.qml no-status
 run tst_absent.qml none
 run tst_fixtures.qml none

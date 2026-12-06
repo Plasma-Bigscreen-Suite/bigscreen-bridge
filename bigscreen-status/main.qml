@@ -1,4 +1,5 @@
-// Bridge status: a 10-foot status screen for Plasma Bigscreen; its only write is a new pairing code.
+// Bridge status: a 10-foot status screen for Plasma Bigscreen; it writes only a new pairing code
+// and, on the Update card, "Check now" and "Update now".
 // Live (default): reads org.bigscreen.Bridge.Status on the session bus.
 // Fixtures:       `-- --fixtures [scenario[:card[:sources]]]` reads fixtures/*.json instead.
 // Remote: ▲ ▼ move · OK show data sources · Back close · ◀ ▶ scenario (fixtures only).
@@ -56,6 +57,7 @@ QQC2.ApplicationWindow {
 
     readonly property var allSections: [
         {file: "OverviewSection.qml"},
+        {file: "UpdateSection.qml"},
         {file: "PairingSection.qml"},
         {file: "AppSection.qml", app: "couchside"},
         {file: "AppSection.qml", app: "stremio"},
@@ -131,6 +133,7 @@ QQC2.ApplicationWindow {
                                           {diagnostics: status.diagnostics, pairing: status.pairing}))
             })
             Ui.startPairing = () => item.startPairing()
+            Ui.execute = (request, done) => item.execute(request, done)
             item.failed.connect(reason => {
                 // Never leave the last answer on screen as if it were current.
                 window.link = "unreachable"
@@ -342,7 +345,7 @@ QQC2.ApplicationWindow {
                 }
                 Item { Layout.fillWidth: true }
                 QQC2.Label {
-                    text: window.live ? "Session bus, no token · only the pairing code can change"
+                    text: window.live ? "Session bus, no token · only the pairing code and updates can change"
                         : "Read-only · fixture " + (window.scenarios.length ? window.scenarios[window.current].file : "")
                     font.pixelSize: Ui.small
                     color: Kirigami.Theme.disabledTextColor

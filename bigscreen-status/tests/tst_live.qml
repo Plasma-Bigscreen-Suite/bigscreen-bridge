@@ -11,8 +11,8 @@ KeysCase {
     }
 
     function test_all_cards_are_shown() {
-        compare(win.sections.length, 10)
-        compare(cards.count, 10)
+        compare(win.sections.length, 11)
+        compare(cards.count, 11)
     }
 
     function test_down_and_up_move_between_cards() {
@@ -32,8 +32,8 @@ KeysCase {
     }
 
     function test_ok_on_pairing_asks_the_bridge_for_a_new_code() {
-        press(Qt.Key_Down)
-        compare(cards.currentIndex, 1)
+        press(Qt.Key_Down, 2)
+        compare(cards.currentIndex, 2)
         const before = calls("StartPairing")
         press(Qt.Key_Return)
         tryVerify(() => calls("StartPairing") === before + 1, 3000, "StartPairing was not called")

@@ -30,8 +30,19 @@ KeysCase {
     }
 
     function test_pairing_is_read_only_in_fixtures() {
-        press(Qt.Key_Down)
+        press(Qt.Key_Down, 2)
         press(Qt.Key_Return)
         verify(card().expanded, "without a bridge, OK on Pairing shows its sources")
+    }
+
+    function test_update_is_read_only_in_fixtures() {
+        press(Qt.Key_Down)
+        compare(card().objectName, "updateCard")
+        compare(card().actions.length, 0)
+        compare(card().headline, "Unknown", "fixtures come from a bridge without the update key")
+        press(Qt.Key_Right)
+        compare(win.current, 1, "Left and Right still switch scenarios")
+        press(Qt.Key_Return)
+        verify(card().expanded, "without a bridge, OK on Update shows its sources")
     }
 }

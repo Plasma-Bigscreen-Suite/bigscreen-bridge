@@ -9,7 +9,14 @@ import subprocess
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-FILES = ("tst_live.qml", "tst_live_back.qml", "tst_nostatus.qml", "tst_absent.qml", "tst_fixtures.qml")
+FILES = (
+    "tst_live.qml",
+    "tst_live_back.qml",
+    "tst_update.qml",
+    "tst_nostatus.qml",
+    "tst_absent.qml",
+    "tst_fixtures.qml",
+)
 
 
 def docker(*args, timeout=1500):
