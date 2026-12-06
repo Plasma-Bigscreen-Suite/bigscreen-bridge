@@ -100,10 +100,29 @@ healthy it links `venv` back to the previous version and restarts that. Settings
 `"channel": "prerelease"` also takes pre-releases (only older `rc` releases exist;
 every release is now a stable one). `"auto": false` only reports.
 
+To update by hand, three ways lead to the same updater (same release source, checksum check,
+health check and rollback):
+
+- **On the TV**: Bridge Status → the **Update** card: "Update now" and "Check now". While
+  something plays it asks first.
+- **In Home Assistant**: the bridge's `update` entity (Settings → Updates); Install is the
+  confirmation, so it goes ahead during playback.
+- **At a shell on the TV** (the installer links `bigscreen-bridge` into `~/.local/bin`):
+
+```sh
+bigscreen-bridge update --check                    # what an update would do; changes nothing
+bigscreen-bridge update                            # update now, even during playback; follows it
+journalctl --user -u bigscreen-bridge-update       # what the updater did
+```
+
+`bigscreen-bridge update` starts `bigscreen-bridge-update.service` through systemd and follows it;
+Ctrl+C stops following, not the update. A manual update installs even with `"auto": false` and
+retries a release that failed before. If the nightly run is waiting for playback to stop, a manual
+update makes it go ahead within seconds. The long forms still work:
+
 ```sh
 ~/.local/share/bigscreen-bridge/venv/bin/bigscreen-bridge-update --check   # what it would do
 ~/.local/share/bigscreen-bridge/venv/bin/bigscreen-bridge-update --now     # update now, even during playback
-journalctl --user -u bigscreen-bridge-update                              # what it did
 ```
 
 ### Releases
