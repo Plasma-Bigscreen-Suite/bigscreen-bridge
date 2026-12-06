@@ -317,11 +317,21 @@ def strings():
     return json.loads((INTEGRATION / "strings.json").read_text())
 
 
+# An integration with the Camera on screen select (an older checkout has none).
+CAMERA_SELECT = getattr(components, "CameraSelect", None)
+
+
 async def test_every_entity_has_a_translated_name(coordinator):
     with_components(coordinator, "glance", "ambient", "assist")
+    # A Glance that shows cameras, so the camera select is there too.
+    data = copy.deepcopy(coordinator.data)
+    data["components"]["glance"].update(capabilities=["show"], experiences=[{"id": "camera"}])
+    coordinator.async_set_updated_data(data)
     found, _ = await set_up(coordinator)
+    assert ("glance_camera" in found) is (CAMERA_SELECT is not None)
     text = strings()["entity"]
     platform_of = {
+        CAMERA_SELECT: "select",
         components.ComponentSwitch: "switch",
         components.ComponentSelect: "select",
         components.ComponentButton: "button",

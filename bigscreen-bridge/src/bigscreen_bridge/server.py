@@ -795,6 +795,9 @@ class Bridge:
                 "ok": False,
                 "error": {"code": getattr(exc, "code", "invalid_request"), "message": str(exc)},
             }
+            if getattr(exc, "origin", None):
+                # The origin Glance refused a camera for, so the client can say which one to trust.
+                response["error"]["origin"] = exc.origin
         except Exception:
             LOG.exception("Request failed")
             response = {

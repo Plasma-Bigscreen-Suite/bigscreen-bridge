@@ -38,6 +38,8 @@ ENTITY = re.compile(r"camera\.[a-z0-9_]{1,255}")
 DATE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
 CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 SOURCE_LIMIT = 8  # camera sources; Home Assistant sends three at most
+# An origin as Glance reports it: lower-case scheme and host, the port always written out.
+ORIGIN = re.compile(r"https?://(?:[a-z0-9.-]{1,253}|\[[0-9a-f:.]{2,45}\]):[0-9]{1,5}")
 
 
 def invalid(message):
@@ -331,3 +333,13 @@ def validate_request(payload, state):
     _capable(payload["command"], state)
     VALIDATORS[payload["command"]](payload["arguments"], state, True)
     return payload
+
+
+def refused_origin(error):
+    """The `origin` of an `untrusted` error from Glance, or None when it has none or it is malformed.
+
+    Glance names the origin of a camera source it refused, so Home Assistant can tell the person
+    which address to allow on the television. Nothing else from the component's error is passed on.
+    """
+    origin = error.get("origin") if isinstance(error, dict) and error.get("code") == "untrusted" else None
+    return origin if isinstance(origin, str) and ORIGIN.fullmatch(origin) else None
