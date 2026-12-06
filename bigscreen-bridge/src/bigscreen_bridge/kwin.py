@@ -58,6 +58,7 @@ class KWin:
         self.monitor = monitor
         self.changed = changed
         self._windows = []
+        self.last_active = None  # id of the last window reported active; kept while none is
         self._windows_changed = asyncio.Event()
         self.ready = asyncio.Event()
         self.lost = asyncio.Event()
@@ -75,6 +76,9 @@ class KWin:
     def windows(self, windows):
         # Wakes anything waiting for the next report (see `focus`).
         self._windows = windows
+        active = next((w["id"] for w in windows if w.get("active")), None)
+        if active is not None:
+            self.last_active = active
         self._windows_changed.set()
         self._windows_changed = asyncio.Event()
 

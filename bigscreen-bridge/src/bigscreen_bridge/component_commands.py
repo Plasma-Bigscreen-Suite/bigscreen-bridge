@@ -1,0 +1,333 @@
+"""Validation of the commands the bridge forwards to Glance, Ambient and Assist.
+
+The bridge is the trust boundary for network input: a command is checked here against the
+shared contract and the component's own `capabilities` and `experiences` before one `Execute`
+is sent. Nothing is guessed, coerced or defaulted; what passes is forwarded exactly as given.
+Bounds are the contract's (section 1 for strings, sections 2 to 4 for each command).
+"""
+
+import datetime
+import re
+import sys
+from urllib.parse import urlsplit
+
+from .adapters import BridgeError
+
+COMMANDS = {
+    "glance_show": ("glance", "show"),
+    "glance_open": ("glance", "open"),
+    "glance_expand": ("glance", "expand"),
+    "glance_minimize": ("glance", "minimize"),
+    "glance_dismiss": ("glance", "dismiss"),
+    "glance_toggle": ("glance", "toggle"),
+    "ambient_start": ("ambient", "start"),
+    "ambient_stop": ("ambient", "stop"),
+    "ambient_next": ("ambient", "next"),
+    "ambient_configure": ("ambient", "configure"),
+    "assist_activate": ("assist", "activate"),
+    "assist_cancel": ("assist", "cancel"),
+    "assist_set_wake_word": ("assist", "set_wake_word"),
+    "assist_set_muted": ("assist", "set_muted"),
+}
+
+ID = re.compile(r"[A-Za-z0-9_.:-]{1,128}")
+ICON = re.compile(r"[A-Za-z0-9_.-]{1,128}")
+KEY = re.compile(r"[a-z0-9_.-]{1,64}")
+REASON = re.compile(r"[a-z_]{1,32}")
+ENTITY = re.compile(r"camera\.[a-z0-9_]{1,255}")
+DATE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
+CONTROL = re.compile(r"[\x00-\x1f\x7f]")
+SOURCE_LIMIT = 8  # camera sources; Home Assistant sends three at most
+
+
+def invalid(message):
+    return BridgeError("invalid_request", message)
+
+
+def fields(value, required, optional, what="request"):
+    """Check an object: no unknown keys, no missing keys, each value by its checker."""
+    if not isinstance(value, dict):
+        raise invalid(f"The {what} must be an object")
+    if value.keys() - required.keys() - optional.keys():
+        raise invalid(f"Unknown {what} argument")
+    if required.keys() - value.keys():
+        raise invalid(f"Missing {what} argument")
+    for key, check in {**required, **optional}.items():
+        if key in value:
+            check(value[key])
+
+
+def text(low, high):
+    def check(value):
+        if not isinstance(value, str) or not low <= len(value) <= high or CONTROL.search(value):
+            raise invalid("Invalid text")
+
+    return check
+
+
+def matching(pattern):
+    def check(value):
+        if not isinstance(value, str) or not pattern.fullmatch(value):
+            raise invalid("Invalid name or id")
+
+    return check
+
+
+def number(low, high, integer=False):
+    def check(value):
+        # `type` rather than isinstance: a boolean is never a number. NaN and infinity fail the range.
+        if type(value) not in ((int,) if integer else (int, float)) or not low <= value <= high:
+            raise invalid("Number out of range")
+
+    return check
+
+
+def flag(value):
+    if type(value) is not bool:
+        raise invalid("Expected true or false")
+
+
+def choice(*options):
+    def check(value):
+        if not isinstance(value, str) or value not in options:
+            raise invalid("Unknown option")
+
+    return check
+
+
+def listing(check, low, high):
+    def check_list(value):
+        if not isinstance(value, list) or not low <= len(value) <= high:
+            raise invalid("Invalid list length")
+        for item in value:
+            check(item)
+
+    return check_list
+
+
+def url(value):
+    text(1, 2048)(value)
+    try:
+        parts = urlsplit(value)
+        parts.port  # noqa: B018  (raises for a malformed port)
+    except ValueError as exc:
+        raise invalid("Invalid URL") from exc
+    if parts.scheme not in ("http", "https") or not parts.hostname or "@" in parts.netloc:
+        raise invalid("Only http(s) URLs with a host and without credentials")
+
+
+def date(value):
+    matching(DATE)(value)
+    try:
+        datetime.date.fromisoformat(value)
+    except ValueError as exc:
+        raise invalid("Invalid date") from exc
+
+
+def anything(value):
+    """Checked later, with more context."""
+
+
+MISSING = object()  # an argument that was not given, unlike one given as null
+
+
+TITLE = text(1, 200)
+IDENT = matching(ID)
+SOURCE = {"kind": choice("hls", "mjpeg", "snapshot"), "url": url}
+
+
+def camera(value, television=False):
+    """A camera object; from the television it names an entity and must not carry sources."""
+    required = {"entity": matching(ENTITY)}
+    if not television:
+        required["sources"] = listing(lambda s: fields(s, SOURCE, {}, "source"), 1, SOURCE_LIMIT)
+    fields(value, required, {"title": TITLE, "snapshot_interval": number(1, 60)}, "camera")
+
+
+def _url_params(value, television, optional=None):
+    fields(value, {"url": url}, optional or {}, "params")
+
+
+EXPERIENCES = {
+    "camera": lambda params, television: camera(params, television),
+    "cameras": lambda params, television: fields(
+        params, {"cameras": listing(lambda c: camera(c, television), 2, 6)}, {}, "params"
+    ),
+    "tv-controls": lambda params, television: fields(params, {}, {}, "params"),
+    "image": lambda params, television: _url_params(params, television, {"title": TITLE}),
+    "video": lambda params, television: _url_params(params, television, {"title": TITLE}),
+    "dashboard": _url_params,
+}
+CAMERA_EXPERIENCES = ("camera", "cameras")
+
+
+def experience(name, params, state, television=False):
+    IDENT(name)
+    listed = state.get("experiences")
+    listed = listed if isinstance(listed, list) else []
+    if name not in [entry.get("id") for entry in listed if isinstance(entry, dict)]:
+        raise BridgeError("not_found", "Glance does not offer this experience")
+    if name not in EXPERIENCES:
+        raise BridgeError("unsupported", "The bridge cannot check this experience")
+    if television and name not in CAMERA_EXPERIENCES:
+        raise invalid("Only cameras can be requested from the television")
+    EXPERIENCES[name]({} if params is MISSING and name == "tv-controls" else params, television)
+
+
+def content(value, state, television=False):
+    kind = value.get("type") if isinstance(value, dict) else None
+    if television and kind != "camera":
+        raise invalid("Only cameras can be requested from the television")
+    if kind == "camera":
+        rest = {key: item for key, item in value.items() if key != "type"}
+        return camera(rest, television)
+    kinds = {
+        "image": ({"url": url}, {"title": TITLE}),
+        "video": ({"url": url}, {"title": TITLE}),
+        "notification": ({"title": TITLE}, {"message": text(1, 500), "icon": matching(ICON)}),
+        "sensor": (
+            {
+                "title": TITLE,
+                "items": listing(
+                    lambda item: fields(
+                        item,
+                        {"label": text(1, 64), "value": _sensor_value},
+                        {"unit": text(1, 16)},
+                        "sensor item",
+                    ),
+                    1,
+                    8,
+                ),
+            },
+            {},
+        ),
+        "experience": ({"experience": anything}, {"params": anything}),
+    }
+    if not isinstance(kind, str) or kind not in kinds:
+        raise invalid("Unknown content type")
+    required, optional = kinds[kind]
+    fields(value, {"type": anything, **required}, optional, "content")
+    if kind == "experience":
+        experience(value["experience"], value.get("params", MISSING), state)
+
+
+def _sensor_value(value):
+    if isinstance(value, str):
+        text(1, 64)(value)
+    else:
+        number(-sys.float_info.max, sys.float_info.max)(value)  # any finite number
+
+
+PRESENTATION = choice("passive", "interactive", "fullscreen")
+SHOW_OPTIONS = {
+    "presentation": PRESENTATION,
+    "position": choice("top_right", "top_left", "bottom_right", "bottom_left", "center"),
+    "width": number(0.10, 1.0),
+    "aspect": choice("16:9", "4:3", "1:1", "auto"),
+    "margin": number(0, 400),
+    "radius": number(0, 64),
+    "opacity": number(0.2, 1.0),
+    "duration": number(0, 3600),
+    "priority": number(0, 100, integer=True),
+    "muted": flag,
+    "pause_media": flag,
+    "expandable": flag,
+    "animation": choice("fade", "slide", "none"),
+    "key": matching(KEY),
+}
+
+
+def _show(arguments, state, television):
+    fields(arguments, {"content": anything}, SHOW_OPTIONS)
+    content(arguments["content"], state, television)
+
+
+def _open(arguments, state, television):
+    fields(
+        arguments,
+        {"experience": anything},
+        {"params": anything, "presentation": PRESENTATION, "pause_media": flag},
+    )
+    experience(arguments["experience"], arguments.get("params", MISSING), state, television)
+
+
+def _only(**optional):
+    return lambda arguments, state, television: fields(arguments, {}, optional)
+
+
+IDS = listing(IDENT, 0, 50)
+CONFIGURE = {
+    "enabled": flag,
+    "source": choice("scenic", "immich"),
+    "collection": IDENT,
+    "style": choice("kenburns", "pan", "crossfade", "still"),
+    "interval": number(5, 3600, integer=True),
+    "show_clock": flag,
+    "show_date": flag,
+    "show_music": flag,
+    "idle_timeout": number(30, 86400, integer=True),
+    "albums": IDS,
+    "people": listing(IDENT, 0, 20),
+    "people_match": choice("any", "all"),
+    "favorites": flag,
+    "tags": listing(IDENT, 0, 20),
+    "taken_after": date,
+    "taken_before": date,
+    "media": choice("photos", "videos", "both"),
+    "motion": choice("full", "reduced", "none"),
+    "cache_limit_mb": number(64, 65536),
+    "paused_video_timeout": number(0, 86400),
+    "expose_photo_details": flag,
+    "overscan": number(0, 10),
+}
+
+
+def _set_wake_word(arguments, state, television):
+    fields(arguments, {"enabled": flag}, {"mode": choice("local", "home_assistant", "off")})
+    if arguments["enabled"] and arguments.get("mode") == "off":
+        raise invalid("A wake word cannot be enabled with mode off")
+
+
+VALIDATORS = {
+    "show": _show,
+    "open": _open,
+    "expand": _only(overlay_id=IDENT),
+    "minimize": _only(overlay_id=IDENT),
+    "dismiss": _only(overlay_id=IDENT, all=flag),
+    "toggle": _only(),
+    "start": _only(reason=matching(REASON)),
+    "stop": _only(),
+    "next": _only(),
+    "configure": lambda arguments, state, television: fields(arguments, {}, CONFIGURE),
+    "activate": _only(source=choice("remote", "wake_word", "home_assistant", "cli")),
+    "cancel": _only(),
+    "set_wake_word": _set_wake_word,
+    "set_muted": lambda arguments, state, television: fields(arguments, {"muted": flag}, {}),
+}
+
+
+def _capable(target, state):
+    capabilities = state.get("capabilities")
+    if not isinstance(capabilities, list) or target not in capabilities:
+        raise BridgeError("unsupported", "The component does not offer this command")
+
+
+def validate(command, request, state):
+    """The arguments to forward for bridge `command` (request without `id` and `command`)."""
+    _, target = COMMANDS[command]
+    _capable(target, state)
+    arguments = {key: value for key, value in request.items() if key not in ("id", "command")}
+    VALIDATORS[target](arguments, state, False)
+    return arguments
+
+
+def validate_request(payload, state):
+    """A camera request made on the television for Home Assistant to resolve, checked."""
+    fields(
+        payload,
+        {"request_id": text(1, 128), "command": choice("show", "open"), "arguments": anything},
+        {},
+    )
+    _capable(payload["command"], state)
+    VALIDATORS[payload["command"]](payload["arguments"], state, True)
+    return payload

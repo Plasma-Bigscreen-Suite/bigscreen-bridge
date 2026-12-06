@@ -416,5 +416,167 @@ and case in the code are ignored. Errors are `{"ok": false, "error": {"code",
   journal. Diagnostics carry `pairing: {"active", "reason", "paired_clients",
   "last_paired_at", "last_paired_name"}`.
 - `org.bigscreen.Bridge.Pairing.StartPairing()` at `/org/bigscreen/Bridge` asks for a
-  new code; it is the only session-bus method that changes anything, and it cannot
-  pair by itself: the code still has to be typed into the client.
+  new code; it cannot pair by itself: the code still has to be typed into the client.
+
+## Components: Glance, Ambient and Assist
+
+The bridge watches three optional components on the session bus, each with the adapter
+contract above (`Execute(s) -> s`, `StateChanged`):
+
+| Component | Bus name | Object path |
+| --- | --- | --- |
+| Glance (overlays) | `org.bigscreen.Glance` | `/org/bigscreen/Glance` |
+| Ambient (screensaver) | `org.bigscreen.Ambient` | `/org/bigscreen/Ambient` |
+| Assist (voice assistant) | `org.bigscreen.Assist` | `/org/bigscreen/Assist` |
+
+The shared contracts of the Plasma Bigscreen Suite define them (`docs/contracts.md`,
+sections 1 to 6). The snapshot gains two keys:
+
+- `components`: `{"glance": {...}, "ambient": {...}, "assist": {...}}`, each value the
+  component's own `get_state` result. A key is present only while that name has an
+  owner and its last `get_state` was valid: `protocol` 1, the right `component`, a known
+  `state`, a boolean `ready`, `capabilities` a list of strings, and at most 16 KiB of
+  JSON. Anything else counts as absent. A component that leaves the bus disappears at once.
+- `features`: `["components", "events", "interruptions"]`.
+
+Both keys are new; a client that does not know them ignores them. Component state
+carries no clock, so a change in it is always pushed.
+
+Commands, forwarded as one `Execute` with the client's request `id`:
+
+| Bridge command | Component command |
+| --- | --- |
+| `glance_show`, `glance_open`, `glance_expand`, `glance_minimize`, `glance_dismiss`, `glance_toggle` | Glance `show`, `open`, `expand`, `minimize`, `dismiss`, `toggle` |
+| `ambient_start`, `ambient_stop`, `ambient_next`, `ambient_configure` | Ambient `start`, `stop`, `next`, `configure` |
+| `assist_activate`, `assist_cancel`, `assist_set_wake_word`, `assist_set_muted` | Assist `activate`, `cancel`, `set_wake_word`, `set_muted` |
+
+The other keys of the request are the command's arguments, exactly as the contracts
+define them. The bridge is the trust boundary: it checks every argument (names, types,
+ranges, string bounds, `http(s)` URLs with a host and no user-info, entity ids) before
+anything is sent, and forwards exactly what it was given, adding no defaults
+(`component_commands.py`). A command the component does not list in `capabilities`,
+a component that is not on the bus, and an experience Glance offers but the bridge
+cannot check are `unsupported`; an experience Glance does not offer is `not_found`;
+everything malformed is `invalid_request`. The component's own errors (`untrusted`,
+`busy`, `locked` ...) are passed through with their code. These commands do not wait
+for an application launch that is in progress.
+
+Camera content sent by a client must carry `sources`; only Home Assistant can make
+them (see Events, `glance_request`).
+
+## Media interruptions
+
+An overlay, the screensaver, the assistant or Home Assistant can pause what is playing
+and have it resumed afterwards. This builds on the pause receipts of
+`resume_previously_paused`: an interruption *holds* the players that were playing when
+it began. A hold is *settled* once the player is paused with the same content, whether
+the bridge paused it or the application paused itself (Stremio TV pauses when it loses
+focus); settling records the ordinary receipt.
+
+Ending an interruption resumes a player only if its receipt still exists, its content
+is unchanged, it is still paused, and no other interruption holds it. A player the user
+resumed, stopped, changed or commanded meanwhile is left alone, and its receipt is
+dropped. An interruption that begins while another holds a paused player takes its own
+hold, so the player stays paused until both have ended. Music Assistant's player is
+never held. An interruption older than 6 hours is dropped without resuming anything.
+
+Interruptions live in memory: a bridge restart forgets them and resumes nothing.
+The updater restarts the bridge only while nothing plays, so a player paused by an
+interruption at that moment stays paused.
+
+WebSocket commands, for Home Assistant (the owner is always `home_assistant`):
+
+- `{"id", "command": "interrupt_begin", "reason"?}` → `{"interruption_id": "<id>"}`.
+  It answers within about a second even while an application is launching; the
+  pausing finishes in the background and is announced in the next state.
+- `{"id", "command": "interrupt_end", "interruption_id"}` → `{}`. An unknown id does
+  nothing. `id` stays the request's own id.
+
+A Home Assistant interruption ends only by `interrupt_end` or after 6 hours; a dropped
+WebSocket does not end it, so a network fault never resumes a film.
+
+Players paused for an interruption appear in the snapshot's existing `paused_by_bridge`
+list, like any other pause the bridge made.
+
+## Local command and request interfaces (session bus)
+
+Three more interfaces sit at `/org/bigscreen/Bridge` on the name `org.bigscreen.Bridge`:
+
+| Interface | Member | |
+| --- | --- | --- |
+| `org.bigscreen.Bridge.Interruptions` | `Begin(s owner, s reason) → s id` | pause what plays |
+| | `Guard(s owner, s reason) → s id` | pause nothing; resume what paused itself meanwhile |
+| | `End(s id)` | end it, resuming per the rules above |
+| | `List() → s` | JSON `[{"id", "owner", "reason", "players": [...]}]` |
+| `org.bigscreen.Bridge.Control` | `Execute(s request) → s reply` | allow-listed commands |
+| `org.bigscreen.Bridge.Requests` | `Glance(s request) → s reply` | a camera request for Home Assistant |
+
+`Begin` and `Guard` take an `owner` of `glance`, `ambient` or `assist` (else the D-Bus
+error `org.bigscreen.Bridge.Error.InvalidOwner`) whose name is on the bus (else
+`org.bigscreen.Bridge.Error.UnknownOwner`), and a `reason` of at most 128 characters
+(control characters are removed). They reply within a second, also while the bridge
+is busy; `End` waits for the pausing to finish first. When the owner's name leaves the
+bus, its interruptions end as if `End` was called, so a component that crashes never
+leaves the TV paused. A component calls `Begin` before it shows a surface that takes
+the keyboard and `End` after it has given the keyboard back.
+
+`Control.Execute` accepts only `get_state`, `focus`, `play`, `pause`, `stop`, `seek`,
+`set_volume`, `mute` and `unmute`, with the arguments and validation of the WebSocket
+commands of the same name; anything else is `unsupported`. Request ids are remembered
+like a WebSocket session's (a repeated id returns the first reply).
+
+`Requests.Glance` takes `{"request_id", "command": "show" | "open", "arguments"}` for
+camera content that names an `entity` and has no `sources` (`content.type` `camera`, or
+the `camera` and `cameras` experiences); anything else is `invalid_request`. The bridge
+sends it to every connected client as a `glance_request` event and answers
+`result: {"delivered": true}`, or `unavailable` when no client is connected and
+`unsupported` while Glance is not on the bus. Delivered means sent, not granted.
+
+Both replies use the components' envelope, without `type`: `{"id", "ok": true, "result"}`
+or `{"id", "ok": false, "error": {"code", "message"}}`, with the components' closed list
+of codes. The bridge's own codes are mapped: `internal_error` → `internal`;
+`command_timeout`, `readiness_timeout`, `state_not_confirmed` → `timeout`;
+`unknown_app`, `not_installed` → `not_found`; others not in the list → `unavailable`.
+A request that is not JSON, has no usable id, or is larger than 16 KiB is answered with
+the id `""`. Diagnostics list `Control` requests with the transport `local`.
+
+Trust model: the session bus belongs to the logged-in user, who can already read the
+bridge's configuration and token, as for the Status interface. These interfaces add no
+access beyond that, and `Control` can do less than a paired client.
+
+## Events
+
+Every connected client receives `{"type": "event", "event": "<name>", "at": <UTC
+seconds>, "data": {...}}`, after the state frame that carries the change. The bridge
+derives them by comparing successive component states:
+
+| Event | `data` |
+| --- | --- |
+| `component_available`, `component_unavailable` | `component` |
+| `assist_activated` | none |
+| `assist_completed` | `outcome`: `done`, `cancelled` or `error` |
+| `ambient_started` | `source`, `collection` |
+| `ambient_stopped` | none |
+| `overlay_shown` | `overlay_id`, `key`, `content_type`, `presentation`, `priority` |
+| `overlay_expanded`, `overlay_minimized` | `overlay_id`, `presentation` |
+| `overlay_dismissed` | `overlay_id` |
+| `experience_opened`, `experience_closed` | `experience` |
+
+A component that appears reports only `component_available`, whatever it shows. An
+overlay replaced by another is `overlay_shown`, not dismissed. `assist_completed.outcome`
+is Assist's `last_outcome` when it reports one; otherwise it is inferred from the state
+it left (`error` → `error`; `responding`, `executing` → `done`; any other → `cancelled`).
+Data values are ids, types and numbers only, at most 128 characters: never titles, URLs
+or anything a person said. Events are not sent over MQTT.
+
+`glance_request` (see above) is the one event a client is asked to act on: Home Assistant
+answers it with an ordinary `glance_show` or `glance_open` carrying signed sources.
+
+## The active application under an overlay
+
+KWin reports only normal windows, so while Glance shows an interactive or fullscreen
+surface (which takes the keyboard) no window is active. While Glance reports
+`interactive` or `fullscreen` and no window is active, `active_app` stays the
+application of the last active window, if that window still exists; `now_playing` and
+the `*_active` commands follow it. When a window report has no active window, the
+bridge reads Glance's state before it announces the change.

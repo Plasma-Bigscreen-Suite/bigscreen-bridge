@@ -41,6 +41,14 @@ player (or before Leanback is ready) the socket is read every 2 seconds. Display
 logind and PipeWire state are read every 10 seconds. Clients are
 sent a new snapshot only when something other than the playback clock changed.
 
+The bridge also reports Glance (overlays), Ambient (screensaver) and Assist (voice
+assistant) when they run, forwards validated commands to them, pauses and resumes
+playback around their full-screen surfaces (media interruptions), and sends events
+derived from their state to clients. Programs on the TV can use the same interruptions
+and a small set of commands over the session bus. See the protocol's
+[Components](docs/protocol.md#components-glance-ambient-and-assist) section; this has
+been tested against stand-in components, not yet with the components on a TV.
+
 ## Install the KDE bridge
 
 Requirements: Plasma 6 graphical user session, Flatpak, Python >=3.12 with venv

@@ -650,6 +650,7 @@ async def test_light_switch_and_scene_unavailable_without_ledfx(lit):
 async def test_each_platform_adds_its_entities(wired, bridge, platform, expected):
     import importlib
     from types import SimpleNamespace
+    from unittest.mock import Mock
 
     coordinator, _ = wired
     b, _ = bridge
@@ -657,7 +658,8 @@ async def test_each_platform_adds_its_entities(wired, bridge, platform, expected
     coordinator.data["lights"] = copy.deepcopy(b.lights.state)
     module = importlib.import_module(f"custom_components.bigscreen_bridge.{platform}")
     added = []
-    await module.async_setup_entry(coordinator.hass, SimpleNamespace(runtime_data=coordinator), added.extend)
+    entry = SimpleNamespace(runtime_data=coordinator, async_on_unload=Mock())
+    await module.async_setup_entry(coordinator.hass, entry, added.extend)
     assert {e.unique_id for e in added} >= expected
     if platform != "media_player":
         assert {e.unique_id for e in added} == expected

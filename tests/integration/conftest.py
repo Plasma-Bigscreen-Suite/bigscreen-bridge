@@ -13,4 +13,4 @@ if not (INTEGRATION / "custom_components/bigscreen_bridge/manifest.json").is_fil
     raise pytest.UsageError(f"Check out ha-bigscreen-bridge at {INTEGRATION} or set BIGSCREEN_INTEGRATION")
 sys.path.insert(0, str(INTEGRATION))
 
-from ha_helpers import coordinator  # noqa: E402, F401
+from ha_helpers import cameras, coordinator  # noqa: E402, F401
