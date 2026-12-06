@@ -1,9 +1,15 @@
 # CI on every push and pull request (shreyasajj/ci); every push to main that passes CI is
 # released as vX.Y.Z with bigscreen-bridge-X.Y.Z.tar.gz, install.sh and SHA256SUMS attached.
 #
-# The bridge runs on the TV's Python (3.12); Home Assistant's own tests need the Python Home
-# Assistant requires (3.14). Both test jobs check the integration out inside the workspace and
-# point tests/conftest.py at it with BIGSCREEN_INTEGRATION. The required check is
+# Three test levels, each in its own directory, all through the shared python.yml:
+#   tests/unit         pure logic;
+#   tests/component    one part of the bridge against stand-ins (session bus, HTTP, sockets),
+#                      and the installer (tests/test_install.sh, run by test_installer.py);
+#   tests/integration  the Home Assistant integration (checked out by scripts/ci-install.sh)
+#                      against the real bridge; with bigscreen-status/tests/test_keys.py, the
+#                      Bridge Status keys in a Plasma container.
+# `ci` runs all three on Python 3.14, which Home Assistant needs. Televisions run the bridge on
+# Python 3.12, so `py312` runs the unit and component levels again there. The required check is
 # `report / CI passed`.
 name: CI
 
@@ -21,166 +27,42 @@ concurrency:
 
 permissions: {}
 
-env:
-  INTEGRATION_REPOSITORY: shreyasajj/ha-bigscreen-bridge
-
 jobs:
   ci:
     permissions:
       contents: read
     uses: shreyasajj/ci/.github/workflows/python.yml@latest
     with:
-      python-version: "3.12"
-      # The lock file pins ruff with everything else, so Dependabot updates it.
-      install: pip install -r requirements-test.txt
+      python-version: "3.14"
+      # The Home Assistant lock (hashes), the bridge, and the integration checkout; the lock
+      # pins ruff with everything else, so Dependabot updates it.
+      install: sh scripts/ci-install.sh
       source: bigscreen-bridge/src/bigscreen_bridge
+      unit: tests/unit
+      component: tests/component
+      integration: tests/integration bigscreen-status/tests/test_keys.py
       lint: |
-        ruff check: ruff check --output-format=github bigscreen-bridge tests scripts
-        ruff format: ruff format --check bigscreen-bridge tests scripts
+        ruff check: ruff check --output-format=github bigscreen-bridge tests scripts bigscreen-status/tests/test_keys.py
+        ruff format: ruff format --check bigscreen-bridge tests scripts bigscreen-status/tests/test_keys.py
         shellcheck: shellcheck install.sh scripts/*.sh bigscreen-status/*.sh bigscreen-status/tests/*.sh tests/*.sh tests/integration/*.sh tests/integration/tv/*.sh
 
-  integration-ref:
-    name: Pick the integration branch
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
+  py312:
     permissions:
       contents: read
-    outputs:
-      ref: ${{ steps.pick.outputs.ref }}
-    steps:
-      - name: Check out
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Pick
-        id: pick
-        env:
-          WANTED: ${{ github.head_ref || github.ref_name }}
-        run: |
-          # A same-named integration branch first, so a stacked pair tests together;
-          # then the branch named in .github/ha-integration-ref; then main.
-          url="https://github.com/$INTEGRATION_REPOSITORY.git"
-          pinned=$(cat .github/ha-integration-ref 2>/dev/null || true)
-          for ref in "$WANTED" "$pinned" main; do
-            if [ -n "$ref" ] && git ls-remote --exit-code --heads "$url" "$ref" >/dev/null; then
-              echo "ref=$ref" >> "$GITHUB_OUTPUT"
-              echo "Integration branch: $ref"
-              break
-            fi
-          done
-
-  bridge-py312:
-    name: Bridge (Python 3.12)
-    needs: integration-ref
-    runs-on: ubuntu-24.04
-    timeout-minutes: 20
-    permissions:
-      contents: read
-    outputs:
-      test-levels: unit
-    env:
-      BIGSCREEN_INTEGRATION: ${{ github.workspace }}/ha-bigscreen-bridge
-    steps:
-      - name: Check out
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Check out the integration
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          repository: ${{ env.INTEGRATION_REPOSITORY }}
-          ref: ${{ needs.integration-ref.outputs.ref }}
-          path: ha-bigscreen-bridge
-          persist-credentials: false
-      - name: Set up
-        uses: shreyasajj/ci/actions/python-setup@latest
-        with:
-          python-version: "3.12"
-          install: pip install -r requirements-test.txt && pip install --no-deps -e .
-      # The integration package imports Home Assistant, which needs Python 3.14.
-      - name: Tests that do not import Home Assistant
-        uses: shreyasajj/ci/actions/test-level@latest
-        with:
-          level: unit
-          id: py312
-          command: >-
-            grep -L custom_components tests/test_*.py | xargs python -m pytest
-            --junitxml="$CI_RESULTS_DIR/junit.xml" --cov=bigscreen-bridge/src/bigscreen_bridge
-            --cov-branch --cov-report=xml:"$CI_COVERAGE_DIR/coverage.xml"
-      - name: Installer test
-        run: sh tests/test_install.sh
-
-  full-py314:
-    name: Bridge and Home Assistant (Python 3.14)
-    needs: integration-ref
-    runs-on: ubuntu-24.04
-    timeout-minutes: 20
-    permissions:
-      contents: read
-    outputs:
-      test-levels: unit
-    env:
-      BIGSCREEN_INTEGRATION: ${{ github.workspace }}/ha-bigscreen-bridge
-    steps:
-      - name: Check out
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Check out the integration
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          repository: ${{ env.INTEGRATION_REPOSITORY }}
-          ref: ${{ needs.integration-ref.outputs.ref }}
-          path: ha-bigscreen-bridge
-          persist-credentials: false
-      - name: Set up
-        uses: shreyasajj/ci/actions/python-setup@latest
-        with:
-          python-version: "3.14"
-          install: pip install -r requirements-test-ha.txt && pip install --no-deps -e .
-      # Coverage is of the bridge only; the integration's repository reports its own.
-      - name: All tests
-        uses: shreyasajj/ci/actions/test-level@latest
-        with:
-          level: unit
-          id: py314
-          command: >-
-            python -m pytest --junitxml="$CI_RESULTS_DIR/junit.xml"
-            --cov=bigscreen-bridge/src/bigscreen_bridge --cov-branch
-            --cov-report=xml:"$CI_COVERAGE_DIR/coverage.xml"
-
-  status-screen:
-    name: Bridge Status keys
-    runs-on: ubuntu-24.04
-    timeout-minutes: 25
-    permissions:
-      contents: read
-    steps:
-      - name: Check out
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Set up Buildx
-        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
-      - name: Plasma image
-        # Cached between runs, so the (sometimes unreachable) neon archive is only
-        # needed when the Dockerfile changes.
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
-        with:
-          context: tests/integration/tv
-          target: plasma
-          tags: bigscreen-plasma
-          load: true
-          cache-from: type=gha,scope=plasma
-          cache-to: type=gha,scope=plasma,mode=max
-      - name: Status test image
-        # The default builder sees the image loaded above; the buildx one would not.
-        run: docker buildx build --builder default --progress=plain -t bigscreen-status-test bigscreen-status/tests
-      - name: Press every key against a stand-in bridge
-        run: docker run --rm -v "$PWD/bigscreen-status:/status:ro" bigscreen-status-test
+    uses: shreyasajj/ci/.github/workflows/python.yml@latest
+    with:
+      # The TV's Python. Lint and dependency review run once, in `ci`.
+      name: py312
+      python-version: "3.12"
+      install: pip install -r requirements-test.txt && pip install --no-deps -e .
+      source: bigscreen-bridge/src/bigscreen_bridge
+      unit: tests/unit
+      component: tests/component
+      lint: ""
+      dependency-review: false
 
   report:
-    needs: [ci, bridge-py312, full-py314, status-screen]
+    needs: [ci, py312]
     if: always()
     permissions:
       contents: read
@@ -188,8 +70,7 @@ jobs:
     uses: shreyasajj/ci/.github/workflows/report.yml@latest
     with:
       needs: ${{ toJSON(needs) }}
-      # Turn the 100% standard into a gate once the repository reaches it:
-      # gates: combined=100
+      gates: combined=100
 
   version:
     needs: report

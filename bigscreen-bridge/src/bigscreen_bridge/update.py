@@ -26,7 +26,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-REPO = "shreyasajj/bigscreen-bridge"
+REPO = "Plasma-Bigscreen-Suite/bigscreen-bridge"
 RELEASES = f"https://api.github.com/repos/{REPO}/releases?per_page=30"
 WAIT_SECONDS = 600
 MAX_WAITS = 24  # 24 x 10 minutes = 4 hours

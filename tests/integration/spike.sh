@@ -63,7 +63,7 @@ step "install Couchside"
 as_tv 'flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo'
 # Couchside's release bundle: one file. (Its GitHub Pages repo is thousands of small
 # objects, which Pages rate-limits for CI runners.)
-bundle=https://github.com/shreyasajj/couchside/releases/latest/download/Couchside-x86_64.flatpak
+bundle=https://github.com/Plasma-Bigscreen-Suite/couchside/releases/latest/download/Couchside-x86_64.flatpak
 # Always the current release: a cached copy only saves its runtimes' download.
 # (`--reinstall` doesn't apply to bundles, so the cached app is removed first;
 # its runtimes stay.)
