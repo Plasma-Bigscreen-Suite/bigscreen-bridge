@@ -28,7 +28,7 @@ jobs:
       - name: Current Couchside release
         id: couchside
         run: |
-          sum=$(curl -fsSL --retry 3 https://github.com/shreyasajj/couchside/releases/latest/download/Couchside-x86_64.flatpak.sha256)
+          sum=$(curl -fsSL --retry 3 https://github.com/Plasma-Bigscreen-Suite/couchside/releases/latest/download/Couchside-x86_64.flatpak.sha256)
           echo "sha=${sum%% *}" >> "$GITHUB_OUTPUT"
       - name: Flatpak cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
