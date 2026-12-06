@@ -16,7 +16,7 @@ jobs:
     permissions:
       contents: read
       pull-requests: read
-    uses: shreyasajj/ci/.github/workflows/dependabot-automerge.yml@latest
+    uses: shreyasajj/ci/.github/workflows/dependabot-automerge.yml@feat/level-image-and-artifacts
     secrets:
       app-id: ${{ secrets.CI_APP_ID }}
       app-private-key: ${{ secrets.CI_APP_PRIVATE_KEY }}
