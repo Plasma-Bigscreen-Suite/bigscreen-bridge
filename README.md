@@ -192,6 +192,18 @@ Both show on the Bridge Status screen's **Lights** card. Everything stays on
 localhost; see [docs/protocol.md](docs/protocol.md#led-lights-ledfx-and-hyperhdr)
 for the config keys and commands.
 
+## Show a camera on the television
+
+Home Assistant's **Camera on screen** select (or the `bigscreen_bridge.show_overlay`
+action with `camera_entity`) sends a camera to Glance through the bridge. The bridge
+checks the request and forwards it as one `show`. Glance accepts camera addresses only
+from origins it trusts: the first time it refuses Home Assistant's address, the bridge
+passes the refused origin back (`error.origin`, see [docs/protocol.md](docs/protocol.md)),
+Home Assistant says which address to allow, and the television offers **Allow Home
+Assistant at <address>** first in Glance Settings → Sources. The trust is given only on
+the television; the bridge never changes Glance's settings. The integration's README has
+the steps.
+
 ## Install the Home Assistant integration
 
 The integration lives in its own repository,

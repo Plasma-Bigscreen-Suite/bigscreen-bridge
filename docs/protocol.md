@@ -461,6 +461,17 @@ everything malformed is `invalid_request`. The component's own errors (`untruste
 `busy`, `locked` ...) are passed through with their code. These commands do not wait
 for an application launch that is in progress.
 
+When Glance refuses a camera source because its origin is not in `trusted_origins`, its
+`untrusted` error names that origin, and the bridge passes it on as `error.origin`:
+`{"code": "untrusted", "message": "...", "origin": "http://homeassistant.local:8123"}`.
+Only an origin in Glance's form (lower-case `http` or `https`, host, the port always
+given, nothing after it) is passed on; anything else from the component's error is
+dropped, and diagnostics keep only the code. A client uses it to tell the person which
+address to allow on the television (Glance Settings → Sources); an older bridge or
+Glance leaves it out. Glance's `get_state` also names the camera on screen as
+`active.camera` (the entity, or `null` for anything else), which the bridge forwards
+unchanged in `components.glance`.
+
 Camera content sent by a client must carry `sources`; only Home Assistant can make
 them (see Events, `glance_request`).
 
