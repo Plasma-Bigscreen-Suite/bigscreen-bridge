@@ -165,8 +165,12 @@ For every stage, specify which repository files need modification and which capa
 Start by producing a repository-by-repository implementation map. Do not invent existing APIs or claim that unimplemented features already work.
 ## Repository rules
 
-CI comes from https://github.com/shreyasajj/ci (`.github/workflows/ci.yml`); the required check
-is `report / CI passed`, and every push to `main` that passes it is released.
+CI comes from https://github.com/shreyasajj/ci (`.github/workflows/ci.yml`): two calls of the
+shared `python.yml`, `ci` (Python 3.14: lint, unit, component, integration) and `py312` (the
+TV's Python: unit, component). Put a new test in the level it belongs to (`tests/unit`,
+`tests/component`, `tests/integration`) rather than adding a job. The required check is
+`report / CI passed` (100% combined line coverage), and every push to `main` that passes it is
+released.
 
 - Use conventional commit messages (`feat:`, `fix:`, `docs:` ...); they drive releases.
 - Never mention Claude, Claude Code or Anthropic in commits, pull requests, code or docs. Do not add

@@ -281,13 +281,20 @@ python3.14 -m venv .venv
 ```
 
 The tests are in three levels. `tests/unit` (pure logic) and `tests/component` (one part of
-the bridge against stand-ins: a private session bus, loopback servers, stub processes) run on
-the TV's Python 3.12 with `.[test]`: `pytest -q tests/unit tests/component`.
-`tests/integration` runs the Home Assistant integration against the real bridge; it needs
-Python 3.14, `.[test,ha-test]` and the `ha-bigscreen-bridge` checkout next to this one (or
-`BIGSCREEN_INTEGRATION` pointing at another checkout). A bare `pytest` collects all three.
-CI requires 100% combined line coverage of `bigscreen-bridge/src/bigscreen_bridge` over the
-three levels.
+the bridge against stand-ins: a private session bus, loopback servers, stub processes; and
+the installer, `tests/test_install.sh`, run by `test_installer.py`) run on the TV's Python
+3.12 with `.[test]`: `pytest -q tests/unit tests/component`. `tests/integration` runs the
+Home Assistant integration against the real bridge; it needs Python 3.14, `.[test,ha-test]`
+and the `ha-bigscreen-bridge` checkout next to this one (or `BIGSCREEN_INTEGRATION` pointing
+at another checkout). A bare `pytest` collects all three. The Bridge Status key test,
+`pytest bigscreen-status/tests/test_keys.py`, needs Docker and belongs to the integration
+level in CI.
+
+CI runs every level through the shared `python.yml`: job `ci` on Python 3.14 (unit,
+component, integration; `scripts/ci-install.sh` installs the lock and checks out the
+integration: a same-named branch, else the one in `.github/ha-integration-ref`, else `main`)
+and job `py312` on the TV's Python 3.12 (unit, component). It requires 100% combined line
+coverage of `bigscreen-bridge/src/bigscreen_bridge` over the three levels.
 
 HA contract tests use Home Assistant 2026.11.2, which needs Python 3.14.2 or later
 (earlier pins carry security advisories). The `ha-test` extra installs nothing on
