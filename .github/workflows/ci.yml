@@ -192,8 +192,7 @@ jobs:
     uses: shreyasajj/ci/.github/workflows/report.yml@latest
     with:
       needs: ${{ toJSON(needs) }}
-      # Turn the 100% standard into a gate once the repository reaches it:
-      # gates: combined=100
+      gates: combined=100
 
   version:
     needs: report
