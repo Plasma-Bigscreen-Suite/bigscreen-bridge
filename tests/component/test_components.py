@@ -230,6 +230,37 @@ async def test_a_component_error_passes_through_with_its_code(wired, recorder):
     assert len(glance.requests) == 1
 
 
+CAMERA = {
+    "type": "camera",
+    "entity": "camera.front_door",
+    "sources": [{"kind": "mjpeg", "url": "http://ha.lan:8123/api/camera_proxy_stream/camera.front_door"}],
+}
+
+
+@pytest.mark.parametrize(
+    "error,expected",
+    [
+        ({"code": "untrusted", "message": "m", "origin": "http://ha.lan:8123"}, "http://ha.lan:8123"),
+        ({"code": "untrusted", "message": "m", "origin": "javascript:alert(1)"}, None),
+        ({"code": "busy", "message": "m", "origin": "http://ha.lan:8123"}, None),
+        ({"code": "untrusted", "message": "m"}, None),
+    ],
+)
+async def test_the_refused_origin_of_a_camera_is_passed_on(wired, recorder, error, expected):
+    b, http, start = wired
+    b.diagnostics = recorder
+    glance = await start("glance")
+    glance.replies["show"] = {"error": error}
+    async with http.ws_connect("/ws", headers=AUTH) as ws:
+        await ws.receive_json()
+        reply, _ = await ask(ws, {"id": "c1", "command": "glance_show", "content": CAMERA})
+    assert reply["ok"] is False and reply["error"]["code"] == error["code"]
+    assert reply["error"].get("origin") == expected
+    assert set(reply["error"]) == {"code", "message"} | ({"origin"} if expected else set())
+    # Diagnostics keep the code only.
+    assert "ha.lan" not in json.dumps(recorder.hooks["glance"])
+
+
 async def test_an_invalid_command_never_reaches_the_component(wired):
     _, http, start = wired
     glance = await start("glance")

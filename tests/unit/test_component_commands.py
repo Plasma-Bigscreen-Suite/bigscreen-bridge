@@ -4,7 +4,7 @@ import copy
 
 import pytest
 from bigscreen_bridge.adapters import BridgeError
-from bigscreen_bridge.component_commands import COMMANDS, validate, validate_request
+from bigscreen_bridge.component_commands import COMMANDS, refused_origin, validate, validate_request
 from component_peers import state_of
 
 STATES = {name: state_of(name) for name in ("glance", "ambient", "assist")}
@@ -315,3 +315,25 @@ def test_requests_from_the_television_carry_an_entity_and_no_sources():
         assert code(validate_request, data, glance) == "invalid_request", data
     no_open = state_of("glance", capabilities=["show"])
     assert code(validate_request, request(command="open", arguments={}), no_open) == "unsupported"
+
+
+@pytest.mark.parametrize(
+    "error,origin",
+    [
+        ({"code": "untrusted", "origin": "http://ha.lan:8123"}, "http://ha.lan:8123"),
+        ({"code": "untrusted", "origin": "https://192.0.2.10:443"}, "https://192.0.2.10:443"),
+        ({"code": "untrusted", "origin": "http://[fd00::1]:8123"}, "http://[fd00::1]:8123"),
+        ({"code": "untrusted", "origin": "http://HA.lan:8123"}, None),  # Glance writes it lower case
+        ({"code": "untrusted", "origin": "http://ha.lan"}, None),  # and always with the port
+        ({"code": "untrusted", "origin": "http://ha.lan:8123/path"}, None),
+        ({"code": "untrusted", "origin": "http://user@ha.lan:8123"}, None),
+        ({"code": "untrusted", "origin": "ftp://ha.lan:21"}, None),
+        ({"code": "untrusted", "origin": "http://" + "a" * 254 + ":80"}, None),
+        ({"code": "untrusted", "origin": 8123}, None),
+        ({"code": "untrusted"}, None),
+        ({"code": "locked", "origin": "http://ha.lan:8123"}, None),
+        ("untrusted", None),
+    ],
+)
+def test_only_a_wellformed_refused_origin_is_kept(error, origin):
+    assert refused_origin(error) == origin

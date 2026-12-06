@@ -19,6 +19,7 @@ from typing import ClassVar
 from dbus_next import Message, MessageType
 
 from .adapters import BridgeError
+from .component_commands import refused_origin
 from .diagnostics import NULL
 
 BROWSE_PATH = re.compile(r"[a-z_]{1,32}")
@@ -94,6 +95,7 @@ class Hook:
             if response.get("ok") is not True:
                 error = BridgeError(response["error"]["code"], response["error"]["message"])
                 error.from_app = True  # its text is the app's payload; diagnostics keep only the code
+                error.origin = refused_origin(response["error"])
                 raise error
             if self.require_result_object and not isinstance(response["result"], dict):
                 raise ValueError("Expected result object")
