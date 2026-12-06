@@ -11,6 +11,7 @@ import json
 import logging
 import signal
 import socket
+import sys
 import time
 from collections import OrderedDict
 from dataclasses import dataclass
@@ -60,6 +61,10 @@ from .status import PATH as STATUS_PATH
 from .status import PairingInterface, StatusInterface, StatusSignal
 from .stremio import StremioHook, validate_seek
 from .stremio import validate_content as validate_stremio
+from .update import is_playing
+from .update_control import COMMANDS as UPDATE_COMMANDS
+from .update_control import Updates
+from .update_control import cli as update_cli
 from .vacuumtube import VacuumTubeHook, validate_volume
 from .vacuumtube import validate_content as validate_youtube
 
@@ -208,6 +213,7 @@ class Bridge:
         self.sendspin = None
         self.auto_pause = None
         self.components = None  # Glance, Ambient and Assist; set by serve()
+        self.updates = None  # manual updates (update_control.Updates); set by serve()
         self.local_cache = OrderedDict()  # request ids of org.bigscreen.Bridge.Control
         self.background = set()
 
@@ -297,6 +303,8 @@ class Bridge:
             snapshot["components"] = self.components.snapshot()
             snapshot["features"] = list(FEATURES)
         snapshot["now_playing"] = choose_now_playing(snapshot)
+        if self.updates is not None:
+            snapshot["update"] = self.updates.state()
         return copy.deepcopy(snapshot)
 
     def _held_focus(self):
@@ -628,6 +636,24 @@ class Bridge:
         await self.notify()
         return result
 
+    async def update_command(self, request):
+        """`update_check` and `update_install`: nothing in the request chooses what is installed."""
+        install = request["command"] == "update_install"
+        if request.keys() - ({"id", "command", "even_if_playing"} if install else {"id", "command"}):
+            raise BridgeError("invalid_request", "Unexpected command arguments")
+        if self.updates is None:
+            raise BridgeError("unsupported", "Updates are unavailable")
+        if not install:
+            result = await self.updates.check()
+        else:
+            even_if_playing = request.get("even_if_playing", False)
+            if not isinstance(even_if_playing, bool):
+                raise BridgeError("invalid_request", "even_if_playing must be boolean")
+            playing = is_playing({"snapshot": self.snapshot()})
+            result = await self.updates.install(playing, even_if_playing)
+        await self.notify()
+        return result
+
     async def execute(self, request):
         command = request.get("command")
         global_media = (
@@ -691,6 +717,8 @@ class Bridge:
                 raise BridgeError("invalid_request", "An interruption id is required")
             await self.interruption_end(request["interruption_id"])
             return {}
+        if command in UPDATE_COMMANDS:
+            return await self.update_command(request)
         if command == "diagnostics":
             if request.keys() - {"id", "command"}:
                 raise BridgeError("invalid_request", "Unexpected command arguments")
@@ -781,6 +809,9 @@ class Bridge:
                 raise BridgeError("invalid_request", "A request ID is required")
             if allowed is not None and data.get("command") not in allowed:
                 raise BridgeError("unsupported", "This command is not available here")
+            if transport == "mqtt" and data.get("command") in UPDATE_COMMANDS:
+                # Anyone who may publish on the broker could otherwise update the TV.
+                raise BridgeError("unsupported", "Updates are not available over MQTT")
             if request_id in cache and data == cache[request_id][0]:
                 return cache[request_id][1]  # a retry: answered and recorded once already
             entry = self.diagnostics.command_started(request_id, data, transport)
@@ -823,7 +854,11 @@ class Bridge:
         entry = entry or {}
         code = entry.get("error_code") or "error"
         # A client's own mistake is routine; anything else means the TV could not do what was asked.
-        level = logging.INFO if code in ("invalid_request", "unsupported") else logging.WARNING
+        level = (
+            logging.INFO
+            if code in ("invalid_request", "unsupported", "playing", "up_to_date")
+            else logging.WARNING
+        )
         LOG.log(
             level,
             "Request %s failed: %s %s via %s (%s)",
@@ -953,6 +988,8 @@ async def serve(config_path, diagnostics=None):
         )
         mpris = MprisRegistry(wm.bus)
         bridge.sessions = SessionController(bridge, mpris)
+        bridge.updates = Updates(config_path)
+        await bridge.updates.refresh()
         mpris.changed = bridge.sessions.transition
         # Local interfaces for programs on the TV, on the same object as Status.
         wm.bus.export(
@@ -998,7 +1035,10 @@ async def serve(config_path, diagnostics=None):
                         bridge.audio.refresh(),
                         bridge.refresh_installed(),
                         bridge.sendspin.refresh(),
+                        bridge.updates.refresh(),
                     ]
+                    if bridge.updates.due():
+                        bridge.later(bridge.updates.background_check())
                 if now >= lights_at:
                     lights_at = now + LIGHTS_POLL
                     jobs.append(bridge.lights.refresh())
@@ -1061,10 +1101,16 @@ async def serve(config_path, diagnostics=None):
         await wm.close()
 
 
-def main():
-    parser = argparse.ArgumentParser()
+def main(argv=None):
+    argv = sys.argv[1:] if argv is None else argv
+    if argv[:1] == ["update"]:
+        # `bigscreen-bridge update [--check]`: for a person at a shell on the TV.
+        raise SystemExit(update_cli(argv[1:]))
+    parser = argparse.ArgumentParser(
+        epilog="bigscreen-bridge update [--check]: install the newest release now (see --help there)"
+    )
     parser.add_argument("--config", type=Path, required=True)
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO)
     diagnostics = Recorder()
     diagnostics.install()

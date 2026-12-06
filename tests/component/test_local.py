@@ -186,11 +186,11 @@ async def test_control_accepts_only_the_allow_list(local):
     for command in sorted(CONTROL_COMMANDS):
         reply = await execute(call, {"id": f"ok-{command}", "command": command})
         assert reply == {"id": f"ok-{command}", "ok": True, "result": {}}
-    assert seen == sorted(CONTROL_COMMANDS) and len(seen) == 9
+    assert seen == sorted(CONTROL_COMMANDS) and len(seen) == 11
     for command in ("screen_off", "open", "diagnostics", "pause_all", "glance_show", "interrupt_begin"):
         reply = await execute(call, {"id": f"no-{command}", "command": command})
         assert reply["ok"] is False and reply["error"]["code"] == "unsupported", command
-    assert len(seen) == 9
+    assert len(seen) == 11
 
 
 async def test_control_uses_the_same_validation(local):
