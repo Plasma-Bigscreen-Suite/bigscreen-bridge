@@ -25,8 +25,10 @@ STATUS = {"snapshot": {"apps": [{"id": "stremio", "state": "playing"}], "session
 def test_releases_come_from_the_suite_organisation():
     # The repository moved; the old owner only redirects. TVs on an older release still follow
     # that redirect, newer ones ask the new address directly.
-    assert update.REPO == "Plasma-Bigscreen-Suite/bigscreen-bridge"
-    assert update.RELEASES == (
+    # As the module defines them; tests/conftest.py points RELEASES at nothing for every test.
+    fresh = runpy.run_path(update.__file__)
+    assert fresh["REPO"] == "Plasma-Bigscreen-Suite/bigscreen-bridge"
+    assert fresh["RELEASES"] == (
         "https://api.github.com/repos/Plasma-Bigscreen-Suite/bigscreen-bridge/releases?per_page=30"
     )
 

@@ -24,6 +24,21 @@ class WindowManager:
             window["active"] = window["id"] == window_id
 
 
+@pytest.fixture(autouse=True)
+def no_real_updates(monkeypatch, tmp_path_factory):
+    """Never the machine's own install root, GitHub or systemd: these tests also run on a TV."""
+    from bigscreen_bridge import update, update_control
+
+    monkeypatch.setattr(update, "ROOT", tmp_path_factory.mktemp("update-root"))
+    # Nothing listens on the discard port; a test that wants releases serves its own.
+    monkeypatch.setattr(update, "RELEASES", "http://127.0.0.1:9/releases")
+
+    async def no_systemd(*args):
+        return 1, ""
+
+    monkeypatch.setattr(update_control, "systemctl", no_systemd)
+
+
 @pytest.fixture
 async def bridge(aiohttp_client):
     bridge = Bridge({"token": "a" * 48, "device_id": "test-device", "name": "TV"}, WindowManager())
