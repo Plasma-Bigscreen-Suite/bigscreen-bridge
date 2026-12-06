@@ -29,3 +29,14 @@ async def test_scripts_are_started_through_scripting_not_their_own_path():
     # KWin numbers a script by how many are loaded, so after an unload a new script can be
     # given the number, and /Scripting/ScriptN path, of one that is still running.
     assert kwin.bus.sent == [("/Scripting", "loadScript"), ("/Scripting", "start")]
+
+
+def test_the_last_active_window_is_remembered():
+    kwin = KWin(Path("/tmp/monitor.js"))
+    assert kwin.last_active is None
+    kwin.windows = [{"id": "a"}, {"id": "b", "active": True}]
+    assert kwin.last_active == "b"
+    kwin.windows = [{"id": "a"}, {"id": "b"}]  # an overlay took the keyboard
+    assert kwin.last_active == "b"
+    kwin.windows = [{"id": "a", "active": True}]
+    assert kwin.last_active == "a"

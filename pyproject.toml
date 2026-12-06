@@ -55,3 +55,4 @@ select = ["E", "F", "W", "I", "B", "UP", "SIM", "RUF", "ASYNC"]
 [tool.ruff.lint.per-file-ignores]
 "bigscreen-bridge/src/bigscreen_bridge/kwin.py" = ["F821"] # D-Bus signature annotations
 "bigscreen-bridge/src/bigscreen_bridge/status.py" = ["F821"]
+"bigscreen-bridge/src/bigscreen_bridge/local.py" = ["F821"]

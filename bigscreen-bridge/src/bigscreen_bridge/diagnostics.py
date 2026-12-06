@@ -62,6 +62,22 @@ COMMANDS = frozenset(
         "ledfx_light",
         "ledfx_scene",
         "hyperhdr_light",
+        "glance_show",
+        "glance_open",
+        "glance_expand",
+        "glance_minimize",
+        "glance_dismiss",
+        "glance_toggle",
+        "ambient_start",
+        "ambient_stop",
+        "ambient_next",
+        "ambient_configure",
+        "assist_activate",
+        "assist_cancel",
+        "assist_set_wake_word",
+        "assist_set_muted",
+        "interrupt_begin",
+        "interrupt_end",
     )
 )
 APP_IDS = frozenset(app.id for app in APPS)
@@ -390,7 +406,7 @@ class Recorder:
             "id": request_id[:ID_LIMIT] if isinstance(request_id, str) else None,
             "command": command if command in COMMANDS else (None if command is None else "unknown"),
             "app": app if app in APP_IDS else (None if app is None else "unknown"),
-            "transport": transport if transport in ("websocket", "mqtt") else "other",
+            "transport": transport if transport in ("websocket", "mqtt", "local") else "other",
             "started_at": self.now(),
             "finished_at": None,
             "ok": None,
@@ -525,6 +541,21 @@ class Recorder:
             "log": [self.scrub(line) for line in monitor.lines],
         }
 
+    def _components(self, bridge):
+        """Glance, Ambient and Assist: whether each is on the bus, and its last read."""
+        rows = {}
+        for name, hook in bridge.components.hooks.items():
+            row = self.hooks.get(name) or {}
+            state = hook.state if hook.owner is not None and isinstance(hook.state, dict) else None
+            rows[name] = {
+                "present": state is not None,
+                "ready": bool(state and state.get("ready")),
+                "state": state.get("state") if state else None,
+                "last_read_ok": row.get("last_read_ok"),
+                "last_error": dict(row["last_error"]) if row.get("last_error") else None,
+            }
+        return rows
+
     def to_dict(self, bridge):
         ready = bridge.wm.ready.is_set()
         hooks = {}
@@ -532,6 +563,9 @@ class Recorder:
             hook = getattr(bridge, app.id, None)
             if hook is not None:
                 hooks[app.id] = self._hook_entry(bridge, hook)
+        extra = {}
+        if getattr(bridge, "components", None) is not None:
+            extra["components"] = self._components(bridge)
         return {
             "schema": SCHEMA,
             "generated_at": self.now(),
@@ -558,4 +592,5 @@ class Recorder:
                 {k: v for k, v in entry.items() if not k.startswith("_")} for entry in self.commands
             ],
             "warnings": [dict(row) for row in self.handler.rows.values()],
+            **extra,
         }

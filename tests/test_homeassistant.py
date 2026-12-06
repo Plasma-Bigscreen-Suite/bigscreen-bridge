@@ -406,6 +406,9 @@ async def test_setup_entry_forwards_every_platform_and_unload_closes(bridge, has
         Platform.SWITCH,
         Platform.LIGHT,
         Platform.SCENE,
+        Platform.BUTTON,
+        Platform.SELECT,
+        Platform.EVENT,
     }
     client = entry.runtime_data.client
     assert not client.ws.closed
