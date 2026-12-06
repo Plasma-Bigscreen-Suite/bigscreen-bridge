@@ -38,6 +38,17 @@ def hook():
     )
 
 
+async def test_the_navigation_view_is_in_the_snapshot(bridge):
+    b, _ = bridge
+    b.vacuumtube = hook()
+    b.vacuumtube.state["view"] = {"type": "search", "id": "cats"}
+    app = next(a for a in b.snapshot()["apps"] if a["id"] == "vacuumtube")
+    assert app["view"] == {"type": "search", "id": "cats"}
+    assert app["state"] == "playing"
+    b.vacuumtube.state.pop("view")
+    assert "view" not in next(a for a in b.snapshot()["apps"] if a["id"] == "vacuumtube")
+
+
 async def test_unadvertised_youtube_content_does_not_focus(bridge):
     b, _ = bridge
     b.vacuumtube = hook()
