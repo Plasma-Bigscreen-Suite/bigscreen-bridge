@@ -37,11 +37,19 @@ STATES = {
         "style": "pan",
         # Ambient 0.5
         "min_resolution": "hd",
+        "picture_shape": "any",  # with the Ambient release after 0.5.0, as is the style "panorama"
         "burn_in_protection": "standard",
         "clock_position": "moving",
         "text_color": "shifting",
         "relocate_minutes": 5,
-        "pictures": {"total": 120, "eligible": 96, "too_small": 20, "unknown_size": 4, "showing_all": False},
+        "pictures": {
+            "total": 120,
+            "eligible": 96,
+            "too_small": 20,
+            "unknown_size": 4,
+            "not_panorama": 0,
+            "showing_all": False,
+        },
     },
     "assist": {
         "component": "assist",
@@ -54,6 +62,7 @@ STATES = {
 NEWER_KEYS = {
     "ambient": {
         "ambient_min_resolution",
+        "ambient_picture_shape",
         "ambient_burn_in_protection",
         "ambient_clock_position",
         "ambient_text_color",
@@ -228,6 +237,8 @@ if NEWER:
             )
             for field, value in (
                 ("min_resolution", "4k"),
+                ("picture_shape", "panorama"),
+                ("style", "panorama"),
                 ("burn_in_protection", "strong"),
                 ("clock_position", "bottom_left"),
                 ("text_color", "dim"),
@@ -279,7 +290,8 @@ async def test_selects_offer_what_the_component_reports(coordinator):
     with_components(coordinator, "ambient", "assist")
     found, _ = await set_up(coordinator)
     assert found["ambient_source"].options == ["scenic", "immich"]
-    assert found["ambient_style"].options == ["kenburns", "pan", "crossfade", "still"]
+    styles = ["kenburns", "pan", "crossfade", "still", *(["panorama"] if NEWER else [])]
+    assert found["ambient_style"].options == styles
     assert found["ambient_collection"].options == ["earth", "sea"]
     assert found["ambient_collection"].extra_state_attributes == {"names": {"earth": "Earth", "sea": "Sea"}}
     assert found["ambient_source"].extra_state_attributes is None
@@ -478,8 +490,10 @@ async def test_the_newer_settings_follow_the_snapshot(coordinator):
         "total": 120,
         "too_small": 20,
         "unknown_size": 4,
+        "not_panorama": 0,
         "showing_all": False,
     }
+    assert found["ambient_picture_shape"].options == ["any", "panorama"]
     assert found["assist_state"].extra_state_attributes == {"mode": "hold"}
     data = copy.deepcopy(coordinator.data)
     data["components"]["ambient"].update(relocate_minutes="5", burn_in_protection="strong")
@@ -495,6 +509,7 @@ async def test_an_older_ambient_and_assist_leave_the_newer_entities_unavailable(
     data = copy.deepcopy(coordinator.data)
     for key in (
         "min_resolution",
+        "picture_shape",
         "burn_in_protection",
         "clock_position",
         "text_color",
@@ -519,8 +534,10 @@ async def test_an_older_ambient_and_assist_leave_the_newer_entities_unavailable(
     assert found["ambient_relocate_minutes"].native_value is None
     assert found["ambient_pictures"].native_value is None
     assert found["ambient_pictures"].extra_state_attributes == dict.fromkeys(
-        ("total", "too_small", "unknown_size", "showing_all")
+        ("total", "too_small", "unknown_size", "not_panorama", "showing_all")
     )
+    # An Ambient without picture_shape does not have the style "panorama" either: it is not offered.
+    assert found["ambient_style"].options == ["kenburns", "pan", "crossfade", "still"]
     assert found["assist_state"].extra_state_attributes == {"mode": None}
     assert found["assist_cancel"].available  # every Assist can cancel
     data["components"]["assist"]["capabilities"] = "broken"
@@ -546,6 +563,7 @@ async def test_the_fine_tuning_and_counts_are_hidden_by_default(coordinator):
     category = {key: entity.entity_category for key, entity in found.items() if entity.entity_category}
     assert category == {
         "ambient_min_resolution": EntityCategory.CONFIG,
+        "ambient_picture_shape": EntityCategory.CONFIG,
         "ambient_burn_in_protection": EntityCategory.CONFIG,
         "ambient_clock_position": EntityCategory.CONFIG,
         "ambient_text_color": EntityCategory.CONFIG,

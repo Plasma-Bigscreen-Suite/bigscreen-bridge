@@ -412,3 +412,19 @@ def test_examples_validate():
         _, schema, build = services.ACTIONS[action]
         build(schema({**step.get("data", {}), **step.get("target", {})}))
     assert {"show_overlay", "open_experience", "configure_ambient", "start_ambient"} <= used
+
+
+@pytest.mark.skipif(not NEWER, reason="the integration predates Ambient 0.5 and Assist 0.5")
+async def test_a_value_an_older_ambient_does_not_have_is_a_normal_error(coordinator, bridge, caplog):
+    """`configure_ambient` cannot know Ambient's version: an older one refuses, as the bridge reports."""
+    b, _ = bridge
+
+    async def refuse(request):
+        raise BridgeError("invalid_request", "style must be one of: kenburns, pan, crossfade, still")
+
+    b.execute = refuse
+    hass = install(coordinator)
+    with pytest.raises(HomeAssistantError) as caught:
+        await call(hass, "configure_ambient", {"style": "panorama", "picture_shape": "panorama"})
+    assert caught.value.translation_key
+    assert "Traceback" not in caplog.text

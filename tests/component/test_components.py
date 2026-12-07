@@ -203,6 +203,11 @@ async def test_a_command_is_forwarded_as_one_execute(wired):
         ),
         (
             "ambient",
+            {"command": "ambient_configure", "picture_shape": "panorama", "style": "panorama"},
+            {"command": "configure", "picture_shape": "panorama", "style": "panorama"},
+        ),
+        (
+            "ambient",
             {
                 "command": "ambient_configure",
                 "clock_position": "top",

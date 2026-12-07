@@ -458,8 +458,9 @@ each against the same sets and ranges, `CONFIGURE` in `component_commands.py`):
 | `enabled`, `show_clock`, `show_date`, `show_music`, `favorites`, `expose_photo_details` | true or false |
 | `source` | `scenic`, `immich` |
 | `collection` | an id |
-| `style` | `kenburns`, `pan`, `crossfade`, `still` |
+| `style` | `kenburns`, `pan`, `crossfade`, `still`, `panorama` (pan panoramas only; the Ambient release after 0.5.0) |
 | `min_resolution` | `any`, `hd`, `4k`, `screen` (Ambient 0.5) |
+| `picture_shape` | `any`, `panorama` (panoramas only; the Ambient release after 0.5.0) |
 | `interval` | 5 to 3600, whole seconds |
 | `idle_timeout` | 30 to 86400, whole seconds |
 | `albums` | up to 50 ids |
@@ -479,7 +480,9 @@ each against the same sets and ranges, `CONFIGURE` in `component_commands.py`):
 The Immich address and key, `music_players`, `ignored_inhibitors` and `idle_source` are set on
 the television only. Ambient 0.5 also reports `burn_in_protection`, `clock_position`,
 `text_color`, `relocate_minutes`, `min_resolution` and `pictures` (`{"total", "eligible",
-"too_small", "unknown_size", "showing_all"}`) in its state; the bridge passes them on.
+"too_small", "unknown_size", "showing_all"}`) in its state, and the release after 0.5.0 also
+`picture_shape` and `pictures.not_panorama`; the bridge passes them on. An Ambient that does not
+know a key or value refuses it with `invalid_request`, which the bridge passes on.
 
 Assist: `assist_activate` takes `source` and `mode` (`listen`, the default, or `hold`: the turn
 listens until `assist_finish`, at most Assist's `max_hold`). `assist_toggle` (`source`) starts a

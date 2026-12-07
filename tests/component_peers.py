@@ -62,7 +62,15 @@ STATES = {
         "text_color": "shifting",
         "relocate_minutes": 5,
         "min_resolution": "any",
-        "pictures": {"total": 120, "eligible": 96, "too_small": 20, "unknown_size": 4, "showing_all": False},
+        "picture_shape": "any",
+        "pictures": {
+            "total": 120,
+            "eligible": 96,
+            "too_small": 20,
+            "unknown_size": 4,
+            "not_panorama": 0,
+            "showing_all": False,
+        },
         "immich": {
             "configured": False,
             "connected": False,

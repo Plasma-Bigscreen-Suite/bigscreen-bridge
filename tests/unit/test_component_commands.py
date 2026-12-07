@@ -174,6 +174,11 @@ VALID = [
     ),
     *(("ambient_configure", {"text_color": color}) for color in ("white", "shifting", "dim")),
     *(("ambient_configure", {"min_resolution": size}) for size in ("any", "hd", "4k", "screen")),
+    *(
+        ("ambient_configure", {"style": style})
+        for style in ("kenburns", "pan", "crossfade", "still", "panorama")
+    ),
+    *(("ambient_configure", {"picture_shape": shape}) for shape in ("any", "panorama")),
     ("assist_activate", {"source": "home_assistant"}),
     ("assist_activate", {}),
     ("assist_activate", {"source": "home_assistant", "mode": "hold"}),
@@ -283,6 +288,8 @@ INVALID = [
     ("ambient_configure", {"relocate_minutes": 5.5}),
     ("ambient_configure", {"relocate_minutes": True}),
     ("ambient_configure", {"min_resolution": "8k"}),
+    ("ambient_configure", {"picture_shape": "square"}),
+    ("ambient_configure", {"picture_shape": None}),
     ("ambient_configure", {"music_players": ["mpd"]}),  # settable only on the television
     ("ambient_configure", {"idle_source": "input_only"}),
     ("assist_activate", {"source": "doorbell"}),
