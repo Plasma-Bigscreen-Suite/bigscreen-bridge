@@ -25,6 +25,8 @@ COMMANDS = {
     "ambient_next": ("ambient", "next"),
     "ambient_configure": ("ambient", "configure"),
     "assist_activate": ("assist", "activate"),
+    "assist_toggle": ("assist", "toggle"),
+    "assist_finish": ("assist", "finish"),
     "assist_cancel": ("assist", "cancel"),
     "assist_set_wake_word": ("assist", "set_wake_word"),
     "assist_set_muted": ("assist", "set_muted"),
@@ -119,6 +121,8 @@ def url(value):
 
 
 def date(value):
+    if value is None:  # no limit
+        return
     matching(DATE)(value)
     try:
         datetime.date.fromisoformat(value)
@@ -258,11 +262,15 @@ def _only(**optional):
 
 
 IDS = listing(IDENT, 0, 50)
+# Ambient's `configure` keys with Ambient's own value sets and ranges (its src/core/settings.cpp).
+# A key Ambient adds later is one more line here.
 CONFIGURE = {
     "enabled": flag,
     "source": choice("scenic", "immich"),
     "collection": IDENT,
-    "style": choice("kenburns", "pan", "crossfade", "still"),
+    "style": choice("kenburns", "pan", "crossfade", "still", "panorama"),
+    "min_resolution": choice("any", "hd", "4k", "screen"),
+    "picture_shape": choice("any", "panorama"),
     "interval": number(5, 3600, integer=True),
     "show_clock": flag,
     "show_date": flag,
@@ -277,11 +285,28 @@ CONFIGURE = {
     "taken_before": date,
     "media": choice("photos", "videos", "both"),
     "motion": choice("full", "reduced", "none"),
-    "cache_limit_mb": number(64, 65536),
-    "paused_video_timeout": number(0, 86400),
+    "cache_limit_mb": number(64, 65536, integer=True),
+    "paused_video_timeout": number(0, 86400, integer=True),
     "expose_photo_details": flag,
-    "overscan": number(0, 10),
+    "overscan": number(0, 10, integer=True),
+    "burn_in_protection": choice("off", "standard", "strong"),
+    "clock_position": choice(
+        "moving", "top_left", "top", "top_right", "right", "bottom_right", "bottom", "bottom_left", "left"
+    ),
+    "text_color": choice("white", "shifting", "dim"),
+    "relocate_minutes": number(1, 60, integer=True),
 }
+
+
+SOURCE_OF_TURN = choice("remote", "wake_word", "home_assistant", "cli")
+
+
+def _activate(arguments, state, television):
+    fields(arguments, {}, {"source": SOURCE_OF_TURN, "mode": choice("listen", "hold")})
+    # `prepare` is left out on purpose: it opens the microphone ahead of a remote's button press.
+    if "mode" in arguments and "finish" not in state["capabilities"]:
+        # An Assist from before push-to-talk would refuse the argument; a held turn needs `finish`.
+        raise BridgeError("unsupported", "This Assist cannot hold a turn open")
 
 
 def _set_wake_word(arguments, state, television):
@@ -290,21 +315,24 @@ def _set_wake_word(arguments, state, television):
         raise invalid("A wake word cannot be enabled with mode off")
 
 
+# By (component, command): Glance and Assist both have a `toggle`.
 VALIDATORS = {
-    "show": _show,
-    "open": _open,
-    "expand": _only(overlay_id=IDENT),
-    "minimize": _only(overlay_id=IDENT),
-    "dismiss": _only(overlay_id=IDENT, all=flag),
-    "toggle": _only(),
-    "start": _only(reason=matching(REASON)),
-    "stop": _only(),
-    "next": _only(),
-    "configure": lambda arguments, state, television: fields(arguments, {}, CONFIGURE),
-    "activate": _only(source=choice("remote", "wake_word", "home_assistant", "cli")),
-    "cancel": _only(),
-    "set_wake_word": _set_wake_word,
-    "set_muted": lambda arguments, state, television: fields(arguments, {"muted": flag}, {}),
+    ("glance", "show"): _show,
+    ("glance", "open"): _open,
+    ("glance", "expand"): _only(overlay_id=IDENT),
+    ("glance", "minimize"): _only(overlay_id=IDENT),
+    ("glance", "dismiss"): _only(overlay_id=IDENT, all=flag),
+    ("glance", "toggle"): _only(),
+    ("ambient", "start"): _only(reason=matching(REASON)),
+    ("ambient", "stop"): _only(),
+    ("ambient", "next"): _only(),
+    ("ambient", "configure"): lambda arguments, state, television: fields(arguments, {}, CONFIGURE),
+    ("assist", "activate"): _activate,
+    ("assist", "toggle"): _only(source=SOURCE_OF_TURN),
+    ("assist", "finish"): _only(),
+    ("assist", "cancel"): _only(),
+    ("assist", "set_wake_word"): _set_wake_word,
+    ("assist", "set_muted"): lambda arguments, state, television: fields(arguments, {"muted": flag}, {}),
 }
 
 
@@ -316,10 +344,10 @@ def _capable(target, state):
 
 def validate(command, request, state):
     """The arguments to forward for bridge `command` (request without `id` and `command`)."""
-    _, target = COMMANDS[command]
+    component, target = COMMANDS[command]
     _capable(target, state)
     arguments = {key: value for key, value in request.items() if key not in ("id", "command")}
-    VALIDATORS[target](arguments, state, False)
+    VALIDATORS[component, target](arguments, state, False)
     return arguments
 
 
@@ -331,7 +359,7 @@ def validate_request(payload, state):
         {},
     )
     _capable(payload["command"], state)
-    VALIDATORS[payload["command"]](payload["arguments"], state, True)
+    VALIDATORS["glance", payload["command"]](payload["arguments"], state, True)
     return payload
 
 

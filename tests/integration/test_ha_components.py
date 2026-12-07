@@ -14,7 +14,17 @@ from custom_components.bigscreen_bridge import binary_sensor, components, sensor
 from homeassistant.exceptions import HomeAssistantError
 
 INTEGRATION = Path(components.__file__).parent
-PLATFORMS = ("switch", "select", "button", "binary_sensor", "sensor", "event")
+# An integration with the entities for Ambient 0.5 and Assist 0.5 (an older checkout has none).
+NEWER = hasattr(components, "AMBIENT_SELECTS")
+PLATFORMS = (
+    "switch",
+    "select",
+    "button",
+    "binary_sensor",
+    "sensor",
+    "event",
+    *(("number",) if NEWER else ()),
+)
 STATES = {
     "glance": {"component": "glance", "state": "passive", "experience": None},
     "ambient": {
@@ -25,12 +35,41 @@ STATES = {
         "collection": "earth",
         "collections": [{"id": "earth", "name": "Earth"}, {"id": "sea", "name": "Sea"}, "broken"],
         "style": "pan",
+        # Ambient 0.5
+        "min_resolution": "hd",
+        "picture_shape": "any",  # with the Ambient release after 0.5.0, as is the style "panorama"
+        "burn_in_protection": "standard",
+        "clock_position": "moving",
+        "text_color": "shifting",
+        "relocate_minutes": 5,
+        "pictures": {
+            "total": 120,
+            "eligible": 96,
+            "too_small": 20,
+            "unknown_size": 4,
+            "not_panorama": 0,
+            "showing_all": False,
+        },
     },
     "assist": {
         "component": "assist",
         "state": "listening",
+        "capabilities": ["activate", "prepare", "toggle", "cancel", "finish", "get_state"],
         "wake_word": {"enabled": True, "mode": "local", "phrases": ["hey tv"]},
+        "mode": "hold",  # Assist 0.5
     },
+}
+NEWER_KEYS = {
+    "ambient": {
+        "ambient_min_resolution",
+        "ambient_picture_shape",
+        "ambient_burn_in_protection",
+        "ambient_clock_position",
+        "ambient_text_color",
+        "ambient_relocate_minutes",
+        "ambient_pictures",
+    },
+    "assist": {"assist_cancel", "assist_toggle"},
 }
 KEYS = {
     "glance": {
@@ -60,6 +99,9 @@ KEYS = {
         "assist_events",
     },
 }
+if NEWER:
+    for _name, _keys in NEWER_KEYS.items():
+        KEYS[_name] |= _keys
 
 
 def recorder(b):
@@ -184,6 +226,33 @@ CONTROLS = [
     ("glance_dismiss", "async_press", (), {"command": "glance_dismiss"}),
     ("assist_activate", "async_press", (), {"command": "assist_activate", "source": "home_assistant"}),
 ]
+if NEWER:
+    CONTROLS += [
+        *(
+            (
+                f"ambient_{field}",
+                "async_select_option",
+                (value,),
+                {"command": "ambient_configure", field: value},
+            )
+            for field, value in (
+                ("min_resolution", "4k"),
+                ("picture_shape", "panorama"),
+                ("style", "panorama"),
+                ("burn_in_protection", "strong"),
+                ("clock_position", "bottom_left"),
+                ("text_color", "dim"),
+            )
+        ),
+        (
+            "ambient_relocate_minutes",
+            "async_set_native_value",
+            (12.0,),
+            {"command": "ambient_configure", "relocate_minutes": 12},
+        ),
+        ("assist_cancel", "async_press", (), {"command": "assist_cancel"}),
+        ("assist_toggle", "async_press", (), {"command": "assist_toggle", "source": "home_assistant"}),
+    ]
 
 
 @pytest.mark.parametrize("key,method,args,expected", CONTROLS, ids=[f"{c[0]}-{c[1]}{c[2]}" for c in CONTROLS])
@@ -198,7 +267,7 @@ async def test_each_control_sends_its_command(coordinator, bridge, key, method, 
 
 def test_every_control_is_in_the_table():
     controls = {k for k, *_ in CONTROLS}
-    reads_only = {"glance_active", "ambient_active", "glance_experience", "assist_state"}
+    reads_only = {"glance_active", "ambient_active", "glance_experience", "assist_state", "ambient_pictures"}
     events = {"glance_events", "ambient_events", "assist_events"}
     assert controls == set().union(*KEYS.values()) - reads_only - events
 
@@ -221,7 +290,8 @@ async def test_selects_offer_what_the_component_reports(coordinator):
     with_components(coordinator, "ambient", "assist")
     found, _ = await set_up(coordinator)
     assert found["ambient_source"].options == ["scenic", "immich"]
-    assert found["ambient_style"].options == ["kenburns", "pan", "crossfade", "still"]
+    styles = ["kenburns", "pan", "crossfade", "still", *(["panorama"] if NEWER else [])]
+    assert found["ambient_style"].options == styles
     assert found["ambient_collection"].options == ["earth", "sea"]
     assert found["ambient_collection"].extra_state_attributes == {"names": {"earth": "Earth", "sea": "Sea"}}
     assert found["ambient_source"].extra_state_attributes is None
@@ -338,6 +408,7 @@ async def test_every_entity_has_a_translated_name(coordinator):
         components.ComponentActive: "binary_sensor",
         components.ComponentSensor: "sensor",
         components.ComponentEvents: "event",
+        getattr(components, "ComponentNumber", None): "number",
     }
     for key, entity in found.items():
         platform = platform_of[type(entity)]
@@ -347,7 +418,10 @@ async def test_every_entity_has_a_translated_name(coordinator):
         if platform == "event":
             states = text[platform][key]["state_attributes"]["event_type"]["state"]
             assert set(states) == set(entity.event_types), key
-        elif key in ("assist_state", "ambient_source", "ambient_style", "assist_wake_word_mode"):
+        elif key in ("assist_state", "ambient_source", "ambient_style", "assist_wake_word_mode") or (
+            platform == "select"
+            and key.removeprefix("ambient_") in getattr(components, "AMBIENT_SELECTS", ())
+        ):
             # Ambient's collections are named by the television, so that select has no state strings.
             assert set(text[platform][key]["state"]) == set(entity.options), key
     # The bridge's own update entity is not a component's (test_ha_update.py checks its name).
@@ -393,3 +467,122 @@ async def test_existing_unique_ids_are_unchanged(coordinator):
     for module in (switch, sensor, binary_sensor):
         name = module.__name__.rsplit(".", 1)[1]
         assert [e.unique_id for e in module.entities(coordinator)] == EXISTING[name]
+
+
+newer_only = pytest.mark.skipif(not NEWER, reason="the integration predates Ambient 0.5 and Assist 0.5")
+
+
+@newer_only
+async def test_the_newer_settings_follow_the_snapshot(coordinator):
+    with_components(coordinator, "ambient", "assist")
+    found, _ = await set_up(coordinator)
+    assert found["ambient_min_resolution"].current_option == "hd"
+    assert found["ambient_min_resolution"].options == ["any", "hd", "4k", "screen"]
+    assert found["ambient_burn_in_protection"].options == ["off", "standard", "strong"]
+    assert found["ambient_clock_position"].options[:2] == ["moving", "top_left"]
+    assert found["ambient_text_color"].current_option == "shifting"
+    number = found["ambient_relocate_minutes"]
+    assert (number.native_value, number.native_min_value, number.native_max_value) == (5, 1, 60)
+    assert number.native_unit_of_measurement == "min" and number.native_step == 1
+    pictures = found["ambient_pictures"]
+    assert pictures.native_value == 96
+    assert pictures.extra_state_attributes == {
+        "total": 120,
+        "too_small": 20,
+        "unknown_size": 4,
+        "not_panorama": 0,
+        "showing_all": False,
+    }
+    assert found["ambient_picture_shape"].options == ["any", "panorama"]
+    assert found["assist_state"].extra_state_attributes == {"mode": "hold"}
+    data = copy.deepcopy(coordinator.data)
+    data["components"]["ambient"].update(relocate_minutes="5", burn_in_protection="strong")
+    coordinator.async_set_updated_data(data)
+    assert number.native_value is None  # not a number: unknown, not an error
+    assert found["ambient_burn_in_protection"].current_option == "strong"
+
+
+@newer_only
+async def test_an_older_ambient_and_assist_leave_the_newer_entities_unavailable(coordinator, caplog):
+    """Ambient before 0.5 reports none of its newer settings; Assist before 0.5 lists no `finish`."""
+    with_components(coordinator, "ambient", "assist")
+    data = copy.deepcopy(coordinator.data)
+    for key in (
+        "min_resolution",
+        "picture_shape",
+        "burn_in_protection",
+        "clock_position",
+        "text_color",
+        "relocate_minutes",
+        "pictures",
+    ):
+        del data["components"]["ambient"][key]
+    data["components"]["assist"]["capabilities"] = [
+        "activate",
+        "cancel",
+        "set_wake_word",
+        "set_muted",
+        "get_state",
+    ]
+    del data["components"]["assist"]["mode"]
+    coordinator.async_set_updated_data(data)
+    found, _ = await set_up(coordinator)
+    unavailable = {key for key, entity in found.items() if not entity.available}
+    assert unavailable == NEWER_KEYS["ambient"] | {"assist_toggle"}
+    # What they would show is unknown rather than an error.
+    assert found["ambient_burn_in_protection"].current_option is None
+    assert found["ambient_relocate_minutes"].native_value is None
+    assert found["ambient_pictures"].native_value is None
+    assert found["ambient_pictures"].extra_state_attributes == dict.fromkeys(
+        ("total", "too_small", "unknown_size", "not_panorama", "showing_all")
+    )
+    # An Ambient without picture_shape does not have the style "panorama" either: it is not offered.
+    assert found["ambient_style"].options == ["kenburns", "pan", "crossfade", "still"]
+    assert found["assist_state"].extra_state_attributes == {"mode": None}
+    assert found["assist_cancel"].available  # every Assist can cancel
+    data["components"]["assist"]["capabilities"] = "broken"
+    coordinator.async_set_updated_data(data)
+    assert not found["assist_toggle"].available
+    assert "Traceback" not in caplog.text
+
+
+@newer_only
+async def test_the_fine_tuning_and_counts_are_hidden_by_default(coordinator):
+    from homeassistant.const import EntityCategory
+
+    with_components(coordinator, "ambient", "assist")
+    found, _ = await set_up(coordinator)
+    hidden = {key for key, entity in found.items() if not entity.entity_registry_enabled_default}
+    assert hidden == {
+        "ambient_clock_position",
+        "ambient_text_color",
+        "ambient_relocate_minutes",
+        "ambient_pictures",
+        "assist_toggle",
+    }
+    category = {key: entity.entity_category for key, entity in found.items() if entity.entity_category}
+    assert category == {
+        "ambient_min_resolution": EntityCategory.CONFIG,
+        "ambient_picture_shape": EntityCategory.CONFIG,
+        "ambient_burn_in_protection": EntityCategory.CONFIG,
+        "ambient_clock_position": EntityCategory.CONFIG,
+        "ambient_text_color": EntityCategory.CONFIG,
+        "ambient_relocate_minutes": EntityCategory.CONFIG,
+        "ambient_pictures": EntityCategory.DIAGNOSTIC,
+    }
+
+
+@newer_only
+async def test_the_newer_controls_reach_the_real_bridge_and_a_refusal_is_translated(coordinator, bridge):
+    """Through the real bridge's checks: a value Ambient does not have never leaves Home Assistant's side."""
+    b, _ = bridge
+    with_components(coordinator, "ambient")
+    found, _ = await set_up(coordinator)
+
+    async def refuse(request):
+        raise BridgeError("invalid_request", "Unknown option")
+
+    b.execute = refuse
+    with pytest.raises(HomeAssistantError) as caught:
+        await found["ambient_text_color"].async_select_option("dim")
+    assert caught.value.translation_key

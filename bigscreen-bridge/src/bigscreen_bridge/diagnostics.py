@@ -73,6 +73,8 @@ COMMANDS = frozenset(
         "ambient_next",
         "ambient_configure",
         "assist_activate",
+        "assist_toggle",
+        "assist_finish",
         "assist_cancel",
         "assist_set_wake_word",
         "assist_set_muted",

@@ -70,6 +70,8 @@ def test_every_bridge_command_maps_to_its_component():
         "ambient_next": ("ambient", "next"),
         "ambient_configure": ("ambient", "configure"),
         "assist_activate": ("assist", "activate"),
+        "assist_toggle": ("assist", "toggle"),
+        "assist_finish": ("assist", "finish"),
         "assist_cancel": ("assist", "cancel"),
         "assist_set_wake_word": ("assist", "set_wake_word"),
         "assist_set_muted": ("assist", "set_muted"),
@@ -144,12 +146,46 @@ VALID = [
             "cache_limit_mb": 64,
             "paused_video_timeout": 0,
             "expose_photo_details": False,
-            "overscan": 2.5,
+            "overscan": 10,
+            "burn_in_protection": "strong",
+            "clock_position": "bottom_left",
+            "text_color": "dim",
+            "relocate_minutes": 60,
+            "min_resolution": "4k",
         },
     ),
     ("ambient_configure", {}),
+    ("ambient_configure", {"taken_after": None, "taken_before": None}),  # no limit
+    ("ambient_configure", {"relocate_minutes": 1, "overscan": 0}),
+    *(("ambient_configure", {"burn_in_protection": level}) for level in ("off", "standard", "strong")),
+    *(
+        ("ambient_configure", {"clock_position": place})
+        for place in (
+            "moving",
+            "top_left",
+            "top",
+            "top_right",
+            "right",
+            "bottom_right",
+            "bottom",
+            "bottom_left",
+            "left",
+        )
+    ),
+    *(("ambient_configure", {"text_color": color}) for color in ("white", "shifting", "dim")),
+    *(("ambient_configure", {"min_resolution": size}) for size in ("any", "hd", "4k", "screen")),
+    *(
+        ("ambient_configure", {"style": style})
+        for style in ("kenburns", "pan", "crossfade", "still", "panorama")
+    ),
+    *(("ambient_configure", {"picture_shape": shape}) for shape in ("any", "panorama")),
     ("assist_activate", {"source": "home_assistant"}),
     ("assist_activate", {}),
+    ("assist_activate", {"source": "home_assistant", "mode": "hold"}),
+    ("assist_activate", {"mode": "listen"}),
+    ("assist_toggle", {}),
+    ("assist_toggle", {"source": "home_assistant"}),
+    ("assist_finish", {}),
     ("assist_cancel", {}),
     ("assist_set_wake_word", {"enabled": True, "mode": "home_assistant"}),
     ("assist_set_wake_word", {"enabled": False, "mode": "off"}),
@@ -240,7 +276,29 @@ INVALID = [
     ("ambient_configure", {"people_match": "some"}),
     ("ambient_configure", {"style": "zoom"}),
     ("ambient_configure", {"immich_url": "http://immich.local"}),
+    ("ambient_configure", {"overscan": 2.5}),
+    ("ambient_configure", {"cache_limit_mb": 64.5}),
+    ("ambient_configure", {"paused_video_timeout": 0.5}),
+    ("ambient_configure", {"burn_in_protection": "high"}),
+    ("ambient_configure", {"burn_in_protection": None}),
+    ("ambient_configure", {"clock_position": "center"}),
+    ("ambient_configure", {"text_color": "black"}),
+    ("ambient_configure", {"relocate_minutes": 0}),
+    ("ambient_configure", {"relocate_minutes": 61}),
+    ("ambient_configure", {"relocate_minutes": 5.5}),
+    ("ambient_configure", {"relocate_minutes": True}),
+    ("ambient_configure", {"min_resolution": "8k"}),
+    ("ambient_configure", {"picture_shape": "square"}),
+    ("ambient_configure", {"picture_shape": None}),
+    ("ambient_configure", {"music_players": ["mpd"]}),  # settable only on the television
+    ("ambient_configure", {"idle_source": "input_only"}),
     ("assist_activate", {"source": "doorbell"}),
+    ("assist_activate", {"mode": "press"}),
+    ("assist_activate", {"mode": True}),
+    ("assist_toggle", {"mode": "hold"}),
+    ("assist_toggle", {"source": "doorbell"}),
+    ("assist_finish", {"source": "remote"}),
+    ("assist_cancel", {"now": True}),
     ("assist_set_wake_word", {"mode": "local"}),
     ("assist_set_wake_word", {"enabled": True, "mode": "off"}),
     ("assist_set_wake_word", {"enabled": "yes"}),
@@ -252,6 +310,20 @@ INVALID = [
 @pytest.mark.parametrize("command,arguments", INVALID)
 def test_invalid_requests_are_refused(command, arguments):
     assert code(run, command, arguments) == "invalid_request"
+
+
+def test_prepare_is_not_a_bridge_command():
+    """It opens the microphone ahead of a remote's button press; nothing on the network needs it."""
+    assert not any(target == "prepare" for _, target in COMMANDS.values())
+
+
+def test_an_assist_from_before_push_to_talk_gets_no_mode_and_no_toggle():
+    older = state_of("assist", capabilities=["activate", "cancel", "set_wake_word", "set_muted", "get_state"])
+    assert run("assist_activate", {"source": "home_assistant"}, older) == {"source": "home_assistant"}
+    assert code(run, "assist_activate", {"mode": "hold"}, older) == "unsupported"
+    assert code(run, "assist_activate", {"mode": "listen"}, older) == "unsupported"
+    assert code(run, "assist_toggle", {}, older) == "unsupported"
+    assert code(run, "assist_finish", {}, older) == "unsupported"
 
 
 def test_a_command_the_component_does_not_list_is_unsupported():
