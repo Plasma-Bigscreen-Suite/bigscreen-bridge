@@ -17,7 +17,7 @@ jobs:
   codeql-fix-prs:
     permissions:
       contents: read
-    uses: shreyasajj/ci/.github/workflows/codeql-fix-prs.yml@latest
+    uses: shreyasajj/ci/.github/workflows/codeql-fix-prs.yml@fix/report-newest-artifact
     secrets:
       app-id: ${{ secrets.CI_APP_ID }}
       app-private-key: ${{ secrets.CI_APP_PRIVATE_KEY }}
