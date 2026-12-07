@@ -448,7 +448,46 @@ Commands, forwarded as one `Execute` with the client's request `id`:
 | --- | --- |
 | `glance_show`, `glance_open`, `glance_expand`, `glance_minimize`, `glance_dismiss`, `glance_toggle` | Glance `show`, `open`, `expand`, `minimize`, `dismiss`, `toggle` |
 | `ambient_start`, `ambient_stop`, `ambient_next`, `ambient_configure` | Ambient `start`, `stop`, `next`, `configure` |
-| `assist_activate`, `assist_cancel`, `assist_set_wake_word`, `assist_set_muted` | Assist `activate`, `cancel`, `set_wake_word`, `set_muted` |
+| `assist_activate`, `assist_toggle`, `assist_finish`, `assist_cancel`, `assist_set_wake_word`, `assist_set_muted` | Assist `activate`, `toggle`, `finish`, `cancel`, `set_wake_word`, `set_muted` |
+
+`ambient_configure` takes Ambient's keys with Ambient's own values (bigscreen-bridge checks
+each against the same sets and ranges, `CONFIGURE` in `component_commands.py`):
+
+| Key | Values |
+| --- | --- |
+| `enabled`, `show_clock`, `show_date`, `show_music`, `favorites`, `expose_photo_details` | true or false |
+| `source` | `scenic`, `immich` |
+| `collection` | an id |
+| `style` | `kenburns`, `pan`, `crossfade`, `still` |
+| `min_resolution` | `any`, `hd`, `4k`, `screen` (Ambient 0.5) |
+| `interval` | 5 to 3600, whole seconds |
+| `idle_timeout` | 30 to 86400, whole seconds |
+| `albums` | up to 50 ids |
+| `people`, `tags` | up to 20 ids |
+| `people_match` | `any`, `all` |
+| `taken_after`, `taken_before` | an ISO date, or null for no limit |
+| `media` | `photos`, `videos`, `both` |
+| `motion` | `full`, `reduced`, `none` |
+| `cache_limit_mb` | 64 to 65536, whole |
+| `paused_video_timeout` | 0 to 86400, whole seconds |
+| `overscan` | 0 to 10, whole percent |
+| `burn_in_protection` | `off`, `standard`, `strong` (Ambient 0.5; also sets the next three unless they are given) |
+| `clock_position` | `moving`, `top_left`, `top`, `top_right`, `right`, `bottom_right`, `bottom`, `bottom_left`, `left` |
+| `text_color` | `white`, `shifting`, `dim` |
+| `relocate_minutes` | 1 to 60, whole minutes |
+
+The Immich address and key, `music_players`, `ignored_inhibitors` and `idle_source` are set on
+the television only. Ambient 0.5 also reports `burn_in_protection`, `clock_position`,
+`text_color`, `relocate_minutes`, `min_resolution` and `pictures` (`{"total", "eligible",
+"too_small", "unknown_size", "showing_all"}`) in its state; the bridge passes them on.
+
+Assist: `assist_activate` takes `source` and `mode` (`listen`, the default, or `hold`: the turn
+listens until `assist_finish`, at most Assist's `max_hold`). `assist_toggle` (`source`) starts a
+turn when Assist is idle and cancels it otherwise. `mode`, `assist_toggle` and `assist_finish`
+need Assist 0.5 (it lists `finish` in `capabilities`); with an older Assist they are
+`unsupported`. Assist's `prepare` is not forwarded: it opens the microphone ahead of a remote's
+button press and is only of use on the television. Assist's `max_hold` and `microphone`
+settings are not in its control interface, so they are set on the television only.
 
 The other keys of the request are the command's arguments, exactly as the contracts
 define them. The bridge is the trust boundary: it checks every argument (names, types,
