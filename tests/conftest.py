@@ -17,8 +17,16 @@ def nothing_real_is_started():
     sandbox.STARTED.clear()
     yield
     assert not sandbox.STARTED, f"The test tried to run real programs: {sandbox.STARTED}"
+
+
+@pytest.hookimpl(wrapper=True)
+def pytest_runtest_teardown(item, nextitem):
+    """After every fixture has been torn down (monkeypatch included): nothing left out of the sandbox."""
+    result = yield
     moved = sandbox.moved()
-    assert not moved, f"The test left these pointing out of the sandbox: {moved}"
+    sandbox.restore()  # so only the test that did it fails
+    assert not moved, f"{item.nodeid} left these pointing out of the sandbox: {moved}"
+    return result
 
 
 class WindowManager:

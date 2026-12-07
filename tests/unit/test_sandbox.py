@@ -54,3 +54,11 @@ def test_other_programs_and_missing_launchers_are_left_alone(tmp_path, monkeypat
     with pytest.raises(FileNotFoundError):
         subprocess.run(["systemctl", "--user", "status"], check=False)
     assert sandbox.STARTED == []
+
+
+def test_a_variable_left_out_of_the_sandbox_is_named_and_put_back(monkeypatch):
+    monkeypatch.setenv("XDG_RUNTIME_DIR", "/run/user/1000")
+    monkeypatch.setenv("WAYLAND_DISPLAY", "wayland-0")
+    assert sandbox.moved() == ["XDG_RUNTIME_DIR", "WAYLAND_DISPLAY"]
+    sandbox.restore()
+    assert sandbox.moved() == []
