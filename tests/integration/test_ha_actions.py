@@ -15,6 +15,8 @@ from custom_components.bigscreen_bridge.const import DOMAIN
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 
 INTEGRATION = Path(services.__file__).parent
+# An integration with the actions for Assist 0.5 and Ambient 0.5's settings (an older one has none).
+NEWER = "toggle_assistant" in services.ACTIONS
 
 
 def recorder(b, error=None):
@@ -59,7 +61,7 @@ async def test_actions_are_registered_once(coordinator):
     assert await async_setup(hass, {})
     assert await async_setup(hass, {})  # a second call changes nothing
     assert set(hass.services.async_services_for_domain(DOMAIN)) == set(services.ACTIONS)
-    assert len(services.ACTIONS) == 10
+    assert len(services.ACTIONS) == (13 if NEWER else 10)
 
 
 ACTIONS = [
@@ -138,6 +140,39 @@ ACTIONS = [
     ("activate_assistant", {}, {"command": "assist_activate", "source": "home_assistant"}),
     ("launch_application", {"application": "stremio"}, {"command": "focus", "app": "stremio"}),
 ]
+if NEWER:
+    ACTIONS += [
+        (
+            "configure_ambient",
+            {
+                "burn_in_protection": "strong",
+                "clock_position": "top_right",
+                "text_color": "white",
+                "relocate_minutes": 10,
+                "min_resolution": "screen",
+                "overscan": 3,
+                "taken_after": None,
+            },
+            {
+                "command": "ambient_configure",
+                "burn_in_protection": "strong",
+                "clock_position": "top_right",
+                "text_color": "white",
+                "relocate_minutes": 10,
+                "min_resolution": "screen",
+                "overscan": 3,
+                "taken_after": None,
+            },
+        ),
+        (
+            "activate_assistant",
+            {"mode": "hold"},
+            {"command": "assist_activate", "source": "home_assistant", "mode": "hold"},
+        ),
+        ("toggle_assistant", {}, {"command": "assist_toggle", "source": "home_assistant"}),
+        ("finish_assistant", {}, {"command": "assist_finish"}),
+        ("cancel_assistant", {}, {"command": "assist_cancel"}),
+    ]
 
 
 @pytest.mark.parametrize("action,data,expected", ACTIONS)
@@ -205,6 +240,19 @@ REFUSALS = [
     ("start_ambient", {"reason": "Evening"}),
     ("dismiss_overlay", {"floor_id": "ground"}),
 ]
+if NEWER:
+    REFUSALS += [
+        ("configure_ambient", {"burn_in_protection": "max"}),
+        ("configure_ambient", {"clock_position": "center"}),
+        ("configure_ambient", {"text_color": "black"}),
+        ("configure_ambient", {"min_resolution": "8k"}),
+        ("configure_ambient", {"relocate_minutes": 0}),
+        ("configure_ambient", {"relocate_minutes": 61}),
+        ("configure_ambient", {"relocate_minutes": 2.5}),
+        ("configure_ambient", {"overscan": 2.5}),
+        ("activate_assistant", {"mode": "press"}),
+        ("finish_assistant", {"source": "remote"}),
+    ]
 
 
 @pytest.mark.parametrize("action,data", REFUSALS)
