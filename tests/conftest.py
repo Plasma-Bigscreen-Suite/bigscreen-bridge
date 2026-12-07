@@ -1,3 +1,7 @@
+import sandbox  # first: it keeps the tests off this machine (see sandbox.py)
+
+# isort: split
+
 import asyncio
 from datetime import UTC, datetime, timedelta
 
@@ -6,6 +10,15 @@ from bigscreen_bridge.adapters import APPS
 from bigscreen_bridge.diagnostics import Recorder
 from bigscreen_bridge.server import Bridge, application
 from component_peers import bus, peers, private_bus  # noqa: F401  (fixtures)
+
+
+@pytest.fixture(autouse=True)
+def nothing_real_is_started():
+    sandbox.STARTED.clear()
+    yield
+    assert not sandbox.STARTED, f"The test tried to run real programs: {sandbox.STARTED}"
+    moved = sandbox.moved()
+    assert not moved, f"The test left these pointing out of the sandbox: {moved}"
 
 
 class WindowManager:

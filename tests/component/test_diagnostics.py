@@ -562,9 +562,19 @@ def test_recording_never_raises():
     assert hook.pushed
 
 
-async def test_privacy_nothing_sensitive_reaches_diagnostics(bridge, recorder, caplog):
+async def test_privacy_nothing_sensitive_reaches_diagnostics(bridge, recorder, caplog, monkeypatch):
     b, _ = bridge
     wire(b, recorder)
+    # Stand-ins for `flatpak ps` (nothing runs) and `flatpak run` (the app fails to start), so
+    # focusing Stremio takes its launch path without starting anything on this machine.
+    processes, launched = AsyncMock(return_value=""), []
+
+    async def launcher(*argv):
+        launched.append(argv)
+        raise BridgeError("launch_failed", "Application exited unsuccessfully")
+
+    monkeypatch.setattr("bigscreen_bridge.server.process", processes)
+    b.launcher = launcher
     secrets = [
         "a" * 48,
         "hunter2-secret",
@@ -635,6 +645,7 @@ async def test_privacy_nothing_sensitive_reaches_diagnostics(bridge, recorder, c
     for secret in secrets:
         assert secret not in text, secret
     assert len(json.loads(text)["commands"]) == 7 and json.loads(text)["warnings"]
+    assert launched == [("flatpak", "run", FLATPAK["stremio"])]
 
 
 async def test_failed_requests_reach_the_journal_without_their_content(bridge, recorder, caplog):

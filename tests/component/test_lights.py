@@ -357,11 +357,15 @@ def keys(value, path=""):
     return set()
 
 
-async def test_status_screen_fixtures_have_the_real_shape(lights):
+async def test_status_screen_fixtures_have_the_real_shape(lights, monkeypatch):
     """The fixtures' hand-written lights match what Lights.refresh() really produces, key for key."""
     import importlib.util
+    import os
     from pathlib import Path
 
+    # The tool sets XDG_RUNTIME_DIR to the television's own; put the test's back afterwards, or
+    # every later test would find the real application sockets there.
+    monkeypatch.setenv("XDG_RUNTIME_DIR", os.environ["XDG_RUNTIME_DIR"])
     module, *_ = lights
     await module.refresh()
     spec = importlib.util.spec_from_file_location(

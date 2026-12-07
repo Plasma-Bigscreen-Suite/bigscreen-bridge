@@ -9,6 +9,14 @@
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 export QT_QPA_PLATFORM=offscreen QML_XHR_ALLOW_FILE_READ=1 QT_QUICK_BACKEND=software
+# Run outside the container too, on a desktop or the television: a throwaway home and XDG
+# directories, no display, and each file's own bus from dbus-run-session.
+sandbox=$(mktemp -d)
+trap 'rm -rf "$sandbox"' EXIT
+for name in home config data cache state runtime; do mkdir -m 700 "$sandbox/$name"; done
+export HOME="$sandbox/home" XDG_CONFIG_HOME="$sandbox/config" XDG_DATA_HOME="$sandbox/data" \
+       XDG_CACHE_HOME="$sandbox/cache" XDG_STATE_HOME="$sandbox/state" XDG_RUNTIME_DIR="$sandbox/runtime"
+unset WAYLAND_DISPLAY DISPLAY DBUS_SESSION_BUS_ADDRESS
 calls=/tmp/bigscreen-status-calls
 mkdir -p /tmp/bigscreen-status-shots   # tst_update.qml saves a picture of each Update state here
 runner=$(command -v qmltestrunner6 || command -v qmltestrunner || echo /usr/lib/qt6/bin/qmltestrunner)
