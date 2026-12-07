@@ -56,6 +56,13 @@ STATES = {
         "show_date": True,
         "show_music": True,
         "idle_timeout": 600,
+        # Ambient 0.5.0: burn-in protection and picture quality, beyond the contract's keys.
+        "burn_in_protection": "standard",
+        "clock_position": "moving",
+        "text_color": "shifting",
+        "relocate_minutes": 5,
+        "min_resolution": "any",
+        "pictures": {"total": 120, "eligible": 96, "too_small": 20, "unknown_size": 4, "showing_all": False},
         "immich": {
             "configured": False,
             "connected": False,
@@ -68,7 +75,17 @@ STATES = {
     },
     "assist": {
         "state": "idle",
-        "capabilities": ["activate", "cancel", "set_wake_word", "set_muted", "get_state"],
+        # Assist 0.5.1: `toggle`, `prepare` and `finish` (push-to-talk), and `mode` in the state.
+        "capabilities": [
+            "activate",
+            "prepare",
+            "toggle",
+            "cancel",
+            "finish",
+            "get_state",
+            "set_muted",
+            "set_wake_word",
+        ],
         "wake_word": {"enabled": True, "mode": "local", "phrases": ["hey bigscreen"]},
         "microphone": {"available": True, "muted": False},
         "home_assistant": {"configured": True, "connected": True},
@@ -76,6 +93,7 @@ STATES = {
         "conversation": False,
         "partial_transcription": False,
         "last_outcome": None,
+        "mode": None,
     },
 }
 

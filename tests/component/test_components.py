@@ -194,6 +194,57 @@ async def test_a_command_is_forwarded_as_one_execute(wired):
 
 
 @pytest.mark.parametrize(
+    "name,request_,forwarded",
+    [
+        (
+            "ambient",
+            {"command": "ambient_configure", "burn_in_protection": "strong", "min_resolution": "hd"},
+            {"command": "configure", "burn_in_protection": "strong", "min_resolution": "hd"},
+        ),
+        (
+            "ambient",
+            {
+                "command": "ambient_configure",
+                "clock_position": "top",
+                "text_color": "dim",
+                "relocate_minutes": 2,
+            },
+            {"command": "configure", "clock_position": "top", "text_color": "dim", "relocate_minutes": 2},
+        ),
+        (
+            "assist",
+            {"command": "assist_toggle", "source": "home_assistant"},
+            {"command": "toggle", "source": "home_assistant"},
+        ),
+        (
+            "assist",
+            {"command": "assist_activate", "source": "home_assistant", "mode": "hold"},
+            {"command": "activate", "source": "home_assistant", "mode": "hold"},
+        ),
+        ("assist", {"command": "assist_finish"}, {"command": "finish"}),
+    ],
+)
+async def test_the_newer_settings_and_commands_are_forwarded(wired, name, request_, forwarded):
+    _, http, start = wired
+    component = await start(name)
+    async with http.ws_connect("/ws", headers=AUTH) as ws:
+        await ws.receive_json()
+        reply, _ = await ask(ws, {"id": "c1", **request_})
+    assert reply["ok"], reply
+    assert component.requests == [{"id": "c1", **forwarded}]
+
+
+async def test_a_value_ambient_does_not_have_never_reaches_it(wired):
+    _, http, start = wired
+    ambient = await start("ambient")
+    async with http.ws_connect("/ws", headers=AUTH) as ws:
+        await ws.receive_json()
+        reply, _ = await ask(ws, {"id": "c1", "command": "ambient_configure", "clock_position": "center"})
+    assert reply["error"] == {"code": "invalid_request", "message": "Unknown option"}
+    assert ambient.requests == []
+
+
+@pytest.mark.parametrize(
     "request_",
     [
         {"command": "glance_dismiss"},
