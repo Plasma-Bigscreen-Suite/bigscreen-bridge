@@ -78,6 +78,8 @@ COMMANDS = frozenset(
         "assist_set_muted",
         "interrupt_begin",
         "interrupt_end",
+        "update_check",
+        "update_install",
     )
 )
 APP_IDS = frozenset(app.id for app in APPS)

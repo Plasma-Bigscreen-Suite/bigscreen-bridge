@@ -17,8 +17,16 @@ def nothing_real_is_started():
     sandbox.STARTED.clear()
     yield
     assert not sandbox.STARTED, f"The test tried to run real programs: {sandbox.STARTED}"
+
+
+@pytest.hookimpl(wrapper=True)
+def pytest_runtest_teardown(item, nextitem):
+    """After every fixture has been torn down (monkeypatch included): nothing left out of the sandbox."""
+    result = yield
     moved = sandbox.moved()
-    assert not moved, f"The test left these pointing out of the sandbox: {moved}"
+    sandbox.restore()  # so only the test that did it fails
+    assert not moved, f"{item.nodeid} left these pointing out of the sandbox: {moved}"
+    return result
 
 
 class WindowManager:
@@ -35,6 +43,21 @@ class WindowManager:
         self.focused.append(window_id)
         for window in self.windows:
             window["active"] = window["id"] == window_id
+
+
+@pytest.fixture(autouse=True)
+def no_real_updates(monkeypatch, tmp_path_factory):
+    """Never the machine's own install root, GitHub or systemd: these tests also run on a TV."""
+    from bigscreen_bridge import update, update_control
+
+    monkeypatch.setattr(update, "ROOT", tmp_path_factory.mktemp("update-root"))
+    # Nothing listens on the discard port; a test that wants releases serves its own.
+    monkeypatch.setattr(update, "RELEASES", "http://127.0.0.1:9/releases")
+
+    async def no_systemd(*args):
+        return 1, ""
+
+    monkeypatch.setattr(update_control, "systemctl", no_systemd)
 
 
 @pytest.fixture

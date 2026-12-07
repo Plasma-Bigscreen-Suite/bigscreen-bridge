@@ -40,6 +40,17 @@ for old in "$venvs"/*; do
     [ "$old" = "$target" ] || [ "$old" = "$previous" ] || rm -rf "$old"
 done
 
+# `bigscreen-bridge update` for a person at a shell: the bridge's command in ~/.local/bin, where
+# the suite's other commands are, through the `venv` link so it follows every update. Something
+# else already there under that name is left alone.
+bin_dir="$HOME/.local/bin"
+mkdir -p "$bin_dir"
+if [ -L "$bin_dir/bigscreen-bridge" ] || [ ! -e "$bin_dir/bigscreen-bridge" ]; then
+    ln -sfn "$install_root/venv/bin/bigscreen-bridge" "$bin_dir/bigscreen-bridge"
+else
+    echo "$bin_dir/bigscreen-bridge is not a link; left as it is" >&2
+fi
+
 cp bigscreen-bridge/kwin/monitor.js "$install_root/monitor.js"
 auto=$(python3 - "$config_root/config.json" "$install_root/monitor.js" <<'PY'
 import json, os, secrets, socket, sys, uuid

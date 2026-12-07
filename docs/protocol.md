@@ -532,8 +532,8 @@ leaves the TV paused. A component calls `Begin` before it shows a surface that t
 the keyboard and `End` after it has given the keyboard back.
 
 `Control.Execute` accepts only `get_state`, `focus`, `play`, `pause`, `stop`, `seek`,
-`set_volume`, `mute` and `unmute`, with the arguments and validation of the WebSocket
-commands of the same name; anything else is `unsupported`. Request ids are remembered
+`set_volume`, `mute`, `unmute`, `update_check` and `update_install`, with the arguments and
+validation of the WebSocket commands of the same name; anything else is `unsupported`. Request ids are remembered
 like a WebSocket session's (a repeated id returns the first reply).
 
 `Requests.Glance` takes `{"request_id", "command": "show" | "open", "arguments"}` for
@@ -547,13 +547,62 @@ Both replies use the components' envelope, without `type`: `{"id", "ok": true, "
 or `{"id", "ok": false, "error": {"code", "message"}}`, with the components' closed list
 of codes. The bridge's own codes are mapped: `internal_error` → `internal`;
 `command_timeout`, `readiness_timeout`, `state_not_confirmed` → `timeout`;
-`unknown_app`, `not_installed` → `not_found`; others not in the list → `unavailable`.
+`unknown_app`, `not_installed`, `up_to_date` → `not_found`; `playing` → `busy`; others not in
+the list → `unavailable`.
 A request that is not JSON, has no usable id, or is larger than 16 KiB is answered with
 the id `""`. Diagnostics list `Control` requests with the transport `local`.
 
 Trust model: the session bus belongs to the logged-in user, who can already read the
 bridge's configuration and token, as for the Status interface. These interfaces add no
 access beyond that, and `Control` can do less than a paired client.
+
+## Updates
+
+The bridge's own updater (`bigscreen-bridge-update.service`, run nightly by its timer) can also be
+started by hand. The snapshot has the key `update`:
+
+```json
+"update": {"installed": "0.5.0", "latest": "0.5.1", "available": true,
+           "release_url": "https://github.com/Plasma-Bigscreen-Suite/bigscreen-bridge/releases/tag/v0.5.1",
+           "channel": "stable", "auto": true,
+           "checked_at": "…Z", "check_error": null,
+           "running": false, "phase": "idle", "target": null,
+           "last_result": {"outcome": "updated", "version": "0.5.1", "from": "0.5.0",
+                           "message": "Updated 0.5.0 -> 0.5.1", "at": "…Z"}}
+```
+
+- `latest` is the newest release on the configured `channel`; `latest`, `available` and
+  `checked_at` are `null` until a check has answered. `check_error` is the last check's failure
+  (`GitHub unreachable (URLError)`, `GitHub rate limit reached; trying again next time` …) or `null`.
+- `running` is true while `bigscreen-bridge-update.service` runs, or for up to 30 s after the bridge
+  asked systemd to start it. `phase`: `idle`, `starting`, `checking`, `waiting` (for playback to
+  stop), `installing`; `target` is the version being installed.
+- `last_result` is the last install attempt, or `null`: `outcome` `updated`, `rolled_back` (the new
+  version did not become healthy and the previous one runs again), `failed` (nothing was changed),
+  `postponed` (still playing after 4 hours) or `skipped` (that release failed before); `message`
+  is the updater's own journal line.
+- The updater writes this record (`~/.local/share/bigscreen-bridge/update-status.json`), so it
+  survives the restart that an update causes. Reading the state never calls GitHub.
+
+Commands (WebSocket and `org.bigscreen.Bridge.Control`; not MQTT, where they are `unsupported`):
+
+- `{"id", "command": "update_check"}` → the `update` object after asking GitHub's release list.
+  A check within a minute of the last one answers from the cache. Fails with `unavailable` when
+  GitHub cannot be reached. The bridge also checks by itself every 6 hours.
+- `{"id", "command": "update_install", "even_if_playing"?: false}` →
+  `{"started": true, "installed", "version", "interrupts_playback"}`. Writes
+  `update-request.json` and runs `systemctl --user start --no-block bigscreen-bridge-update.service`,
+  so the reply comes before the update restarts the bridge; the outcome is in `update.last_result`
+  once the bridge is back. Errors: `playing` (something plays and `even_if_playing` is not true:
+  ask the person, then send it again with `even_if_playing: true`), `up_to_date`, `busy` (an
+  update is already installing), `unavailable` (GitHub or systemd failed), `invalid_request` (any
+  other argument). Nothing in the request chooses what is installed: always the newest release on
+  the configured channel, from the updater's own source, with its checksum check, health check and
+  rollback. A manual update installs even with `"auto": false` and retries a release that failed
+  before. While the nightly run waits for playback to stop, `update_install` makes it go ahead
+  within seconds instead of starting another run.
+
+"Playing" is the updater's own test: any application or MPRIS session in `state` `playing`.
 
 ## Events
 

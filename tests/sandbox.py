@@ -40,6 +40,18 @@ _execute_child = subprocess.Popen._execute_child
 _SIGNATURE = inspect.signature(_execute_child)
 
 
+SANDBOXED = {
+    name: os.environ[name] for name in (*HOMES, "DBUS_SESSION_BUS_ADDRESS", "DBUS_SYSTEM_BUS_ADDRESS")
+}
+
+
+def restore():
+    """Point everything back into the sandbox after a test that did not."""
+    os.environ.update(SANDBOXED)
+    for name in ("WAYLAND_DISPLAY", "DISPLAY"):
+        os.environ.pop(name, None)
+
+
 def moved():
     """The sandboxed variables a test changed and did not put back (monkeypatch puts them back)."""
     return sorted(

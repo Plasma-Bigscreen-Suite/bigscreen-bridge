@@ -13,6 +13,8 @@ Item {
     property bool expanded: false
     // When set, OK runs this instead of showing the data sources.
     property var activate: null
+    // When set, sees every key first; returning true means it was handled.
+    property var keyHandler: null
     default property alias content: body.data
 
     focus: true
@@ -21,6 +23,8 @@ Item {
     // Keep a card whose sources panel just opened entirely on screen, once its layout has grown.
     // The parent is the list's Loader.
     onExpandedChanged: if (expanded) reveal.restart()
+    // Likewise when the focused card grows because what it shows changed.
+    onImplicitHeightChanged: if (activeFocus) reveal.restart()
     Timer {
         id: reveal
         interval: 60
@@ -33,6 +37,10 @@ Item {
     }
 
     Keys.onPressed: event => {
+        if (card.keyHandler && card.keyHandler(event)) {
+            event.accepted = true
+            return
+        }
         if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter || event.key === Qt.Key_Select) {
             if (card.activate) card.activate()
             else card.expanded = !card.expanded

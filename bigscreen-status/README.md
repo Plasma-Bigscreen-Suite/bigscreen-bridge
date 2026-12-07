@@ -1,14 +1,15 @@
 # Bridge status
 
-A read-only, 10-foot "Bridge status" screen for Plasma Bigscreen. It shows the
-Bigscreen Bridge, its four app hooks, MPRIS players, the display and volume, and
-recent commands and warnings.
+A 10-foot "Bridge status" screen for Plasma Bigscreen. It shows the Bigscreen
+Bridge, its updates, its four app hooks, MPRIS players, the display and volume, and
+recent commands and warnings. It changes nothing but the pairing code and, on the
+Update card, starts a check or an update of the bridge.
 
 It reads the running bridge's `Status()` on the session bus
 (`org.bigscreen.Bridge.Status`, see [docs/protocol.md](../docs/protocol.md)). That needs no
-token: the interface has one read method and one signal. The only thing the screen
-can change is the pairing code (OK on the Pairing card); nothing changes the apps,
-the display or the bridge's settings.
+token: the interface has one read method and one signal. The screen can change
+the pairing code (OK on the Pairing card) and start the bridge's own updater (the
+Update card); nothing changes the apps, the display or the bridge's settings.
 
 ## Run it
 
@@ -25,7 +26,7 @@ Status interface; an older bridge is reported as "Bridge has no Status interface
 ```sh
 ./launch.sh install               # copy to the TV and add "Bridge Status" to the launcher
 ./launch.sh start                 # install, then start live
-./launch.sh start 6               # live, starting on card 6 (0-7)
+./launch.sh start 6               # live, starting on card 6 (0-10)
 ./launch.sh start --fixtures vacuumtube_down:4:sources   # fixture mode
 ./launch.sh screenshot name       # Spectacle capture to screenshots/name.png
 ./launch.sh logs                  # the screen's journal
@@ -45,7 +46,19 @@ The bridge service is never touched.
 | ▲ ▼ | move between cards |
 | OK | show which snapshot and diagnostics fields the card uses |
 | Back | close the sources panel, then close the screen |
-| ◀ ▶ | previous / next scenario (fixture mode only; nothing in live mode) |
+| ◀ ▶ | previous / next scenario (fixture mode only); on the Update card, choose an action |
+
+The **Update** card sits under the Bridge card. It says in words where the bridge
+stands: "Up to date (0.5.0)", "0.5.1 available", "Updating…" (starting, checking,
+waiting for playback to stop, installing), "Not checked yet", the last failed update
+or check with the updater's own message, and when it last checked. ◀ ▶ choose between
+**Update now** (only when a newer release is there) and **Check now**; OK runs it, through
+`update_install` and `update_check` on `org.bigscreen.Bridge.Control` (see
+[docs/protocol.md](../docs/protocol.md#updates)). While something plays, Update now
+asks first: **Cancel** is chosen, **Update anyway** sends `even_if_playing`, and Back
+cancels. While an update runs there is nothing to press and OK shows the data sources.
+In fixture mode the card is read-only (fixtures come from a bridge without updates and
+show "Unknown").
 
 On the **Pairing** card OK asks the bridge for a new pairing code instead
 (`org.bigscreen.Bridge.Pairing.StartPairing()`). That is the screen's only write; it

@@ -19,8 +19,11 @@ QtObject {
     readonly property var diag: fixture.diagnostics || ({})
     // The pairing code from Status(); never part of the snapshot or diagnostics.
     readonly property var pairing: fixture.pairing || null
-    // Set by main.qml in live mode: asks the bridge for a new code (the screen's only write).
+    // Set by main.qml in live mode: asks the bridge for a new code.
     property var startPairing: null
+    // Set by main.qml in live mode: `execute(request, done)` sends one allow-listed command
+    // (update_check, update_install) to org.bigscreen.Bridge.Control; `done(reply)` gets the envelope.
+    property var execute: null
 
     // "live", "connecting", "unreachable" or "fixture"; offline hides everything but the Bridge card.
     property string link: "fixture"
@@ -38,6 +41,15 @@ QtObject {
 
     function appName(id) {
         return id ? (appNames[id] || id) : "—"
+    }
+
+    // What plays now, as the bridge's updater sees it (an app or a session in state "playing"),
+    // or "" when nothing does.
+    function playingName() {
+        const app = (snap.apps || []).find(a => a.state === "playing")
+        if (app) return appName(app.id)
+        const session = (snap.sessions || []).find(s => s.state === "playing")
+        return session ? (appNames[session.app] || session.name || session.identity || "A player") : ""
     }
 
     function app(id) {

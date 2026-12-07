@@ -399,7 +399,8 @@ async def test_setup_entry_forwards_every_platform_and_unload_closes(bridge, has
     hass, entry = hass_with_entries, config_entry(http)
     assert await async_setup_entry(hass, entry)
     hass.config_entries.async_forward_entry_setups.assert_awaited_once_with(entry, PLATFORMS)
-    assert set(PLATFORMS) == {
+    # The update entity's platform, in an integration that has one (test_ha_update.py).
+    assert set(PLATFORMS) - {Platform.UPDATE} == {
         Platform.MEDIA_PLAYER,
         Platform.SENSOR,
         Platform.BINARY_SENSOR,

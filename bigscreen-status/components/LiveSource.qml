@@ -1,4 +1,5 @@
-// Reads the running bridge's read-only Status() on the session bus; no token, no writes.
+// Reads the running bridge's read-only Status() on the session bus; no token. Its writes are a
+// new pairing code and the two update commands.
 // Re-reads on StatusChanged and every 10 s; a failed read reports the bridge as unreachable.
 // While paused (the screen is behind another app) it reads nothing and only notes that
 // something changed; resuming reads once straight away.
@@ -56,7 +57,33 @@ Item {
             })
     }
 
-    // The one write: ask for a new pairing code, then show it.
+    // One allow-listed command on org.bigscreen.Bridge.Control; `done` gets the reply envelope
+    // ({id, ok, result} or {id, ok: false, error: {code, message}}), then the state is read again.
+    property int requests: 0
+    function execute(request, done) {
+        requests += 1
+        const sent = Object.assign({id: "bridge-status-" + Date.now() + "-" + requests}, request)
+        DBus.SessionBus.asyncCall({service: service, path: objectPath, iface: "org.bigscreen.Bridge.Control",
+                                   member: "Execute", arguments: [JSON.stringify(sent)]},
+            reply => {
+                let parsed
+                try {
+                    parsed = JSON.parse(unwrap(reply))
+                } catch (e) {
+                    parsed = {ok: false, error: {code: "internal", message: "Unreadable reply"}}
+                }
+                done(parsed)
+                source.changed()
+            },
+            reply => {
+                const error = reply && reply.error
+                done({ok: false, error: {code: "unavailable",
+                                         message: error && error.name ? error.name : "No reply"}})
+                source.changed()
+            })
+    }
+
+    // Ask for a new pairing code, then show it.
     function startPairing() {
         DBus.SessionBus.asyncCall({service: service, path: objectPath, iface: "org.bigscreen.Bridge.Pairing",
                                    member: "StartPairing", arguments: []},

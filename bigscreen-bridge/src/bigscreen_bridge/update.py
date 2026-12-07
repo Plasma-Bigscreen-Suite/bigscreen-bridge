@@ -7,6 +7,12 @@ waits while anything is playing (every 10 minutes, for up to 4 hours). After the
 install restarts the bridge it waits for `/health`; if that never comes it points
 `venv` back at the previous version and restarts again. Stdlib only, apart from
 dbus-next, which the bridge already depends on. The token is never read or logged.
+
+Manual updates use this same updater. `update-request.json` in the install root, written
+by the bridge's `update_install` command or by `bigscreen-bridge update` just before they
+start `bigscreen-bridge-update.service`, makes the next run (or a run waiting for playback)
+install at once, even with `"auto": false` and even a release that failed before. Every
+run records what it found and did in `update-status.json`, which the bridge reports.
 """
 
 import argparse
@@ -32,6 +38,11 @@ WAIT_SECONDS = 600
 MAX_WAITS = 24  # 24 x 10 minutes = 4 hours
 HEALTH_SECONDS = 60
 ROOT = Path.home() / ".local/share/bigscreen-bridge"
+UNIT = "bigscreen-bridge-update.service"
+STATUS_FILE = "update-status.json"  # what the last check and the last update found
+REQUEST_FILE = "update-request.json"  # a manual "update now", consumed by the next run
+REQUEST_FRESH = 600  # seconds a manual request stays valid
+REQUEST_POLL = 5  # seconds between looks for a manual request while waiting for playback
 VERSION = re.compile(r"v?(\d+)\.(\d+)\.(\d+)(?:rc(\d+))?")
 
 
@@ -127,6 +138,72 @@ def _settings(config_path):
     }
 
 
+def release_url(release):
+    """The release's page on GitHub, from the release list or built from its tag."""
+    url = release.get("html_url")
+    if isinstance(url, str) and url.startswith("https://github.com/"):
+        return url
+    return f"https://github.com/{REPO}/releases/tag/{release['tag_name']}"
+
+
+def read_json(path):
+    """A JSON object from `path`, or {} when it is missing, unreadable or not an object."""
+    try:
+        data = json.loads(Path(path).read_text())
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _write_private(path, data):
+    """Replace `path` with `data` as JSON, readable by this user only."""
+    path = Path(path)
+    temporary = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+    fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as stream:
+        json.dump(data, stream)
+    os.replace(temporary, path)
+
+
+def record(root, **fields):
+    """Merge `fields` into `update-status.json`. Losing a record never stops an update."""
+    path = Path(root) / STATUS_FILE
+    with contextlib.suppress(OSError):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        _write_private(path, {**read_json(path), **fields})
+
+
+def write_request(root, clock=time.time):
+    """Ask the next updater run (or the one waiting for playback) to install at once."""
+    Path(root).mkdir(parents=True, exist_ok=True)
+    _write_private(Path(root) / REQUEST_FILE, {"at": clock()})
+
+
+def take_request(root, clock=time.time):
+    """Consume a manual request: True when one was there and is recent; a stale one is dropped."""
+    path = Path(root) / REQUEST_FILE
+    if not path.exists():
+        return False
+    at = read_json(path).get("at")
+    with contextlib.suppress(OSError):
+        path.unlink()
+    return isinstance(at, (int, float)) and 0 <= clock() - at <= REQUEST_FRESH
+
+
+def make_wait(root, clock=time.time, nap=time.sleep):
+    """The wait between playback checks: `seconds`, or less when a manual request arrives (True)."""
+
+    def wait(seconds):
+        deadline = clock() + seconds
+        while clock() < deadline:
+            nap(min(REQUEST_POLL, max(0, deadline - clock())))
+            if take_request(root, clock):
+                return True
+        return False
+
+    return wait
+
+
 def _relink(root, target):
     link = Path(root) / "venv"
     temporary = link.with_name(".venv-rollback")
@@ -150,15 +227,38 @@ def run(
     log,
     check=False,
     now=False,
+    manual=False,
+    clock=time.time,
 ):
+    """One updater run. `manual`: asked for by a person, so install at once, even with automatic
+    updates off and even a release that failed before. `sleep` may return True to say a manual
+    request arrived while waiting for playback."""
     settings = _settings(config_path)
+
+    def finish(outcome, version, message):
+        log(message)
+        last = {"outcome": outcome, "version": version, "from": installed, "message": message, "at": clock()}
+        record(root, phase="idle", target=None, since=clock(), last=last)
+
+    record(root, phase="checking", target=None, since=clock(), channel=settings["channel"])
     try:
-        release = pick_release(fetch(), settings["channel"], installed)
+        releases = fetch()
     except UpdateError as exc:
         log(f"Update check failed: {exc}")
+        record(root, phase="idle", since=clock(), checked_at=clock(), check_error=str(exc))
         return 0
+    newest = pick_release(releases, settings["channel"], None)
+    record(
+        root,
+        checked_at=clock(),
+        check_error=None,
+        latest=newest["tag_name"].lstrip("v") if newest else None,
+        release_url=release_url(newest) if newest else None,
+    )
+    release = pick_release(releases, settings["channel"], installed)
     if release is None:
         log(f"Up to date ({installed}, {settings['channel']} channel)")
+        record(root, phase="idle", since=clock())
         return 0
     version = release["tag_name"].lstrip("v")
     state = Path(root) / "update-state.json"
@@ -166,14 +266,15 @@ def run(
         failed = json.loads(state.read_text()).get("failed")
     except (OSError, ValueError, AttributeError):
         failed = None
-    if failed == version:
-        log(f"Skipping {version}: it failed before; waiting for a newer release")
+    if failed == version and not manual:
+        finish("skipped", version, f"Skipping {version}: it failed before; waiting for a newer release")
         return 0
-    if check or not settings["auto"]:
+    if check or not (settings["auto"] or manual):
         reason = "check only" if check else "automatic updates are off"
         log(f"Update available: {installed} -> {version} ({reason})")
+        record(root, phase="idle", since=clock())
         return 0
-    if not now:
+    if not (now or manual):
         for attempt in range(MAX_WAITS + 1):
             try:
                 playing = is_playing(read_status())
@@ -183,16 +284,20 @@ def run(
                 break
             if attempt == MAX_WAITS:
                 hours = MAX_WAITS * WAIT_SECONDS // 3600
-                log(f"Update {version} postponed: still playing after {hours} hours")
+                finish("postponed", version, f"Update {version} postponed: still playing after {hours} hours")
                 return 0
-            sleep(WAIT_SECONDS)
+            record(root, phase="waiting", target=version, since=clock())
+            if sleep(WAIT_SECONDS):
+                log(f"Update {version} asked for by hand; not waiting for playback to stop")
+                break
+    record(root, phase="installing", target=version, since=clock())
     link = Path(root) / "venv"
     previous = os.readlink(link) if link.is_symlink() else None
     try:
         install(release)
         if health():
             state.unlink(missing_ok=True)
-            log(f"Updated {installed} -> {version}")
+            finish("updated", version, f"Updated {installed} -> {version}")
             return 0
         problem = "the bridge did not become healthy"
     except UpdateError as exc:
@@ -204,9 +309,9 @@ def run(
     if previous and (not link.is_symlink() or os.readlink(link) != previous):
         _relink(root, previous)
         restart()
-        log(f"Update to {version} failed ({problem}); rolled back to {installed}")
+        finish("rolled_back", version, f"Update to {version} failed ({problem}); rolled back to {installed}")
     else:
-        log(f"Update to {version} failed ({problem}); nothing was changed")
+        finish("failed", version, f"Update to {version} failed ({problem}); nothing was changed")
     return 1
 
 
@@ -308,6 +413,7 @@ def main(argv=None):
     parser.add_argument("--check", action="store_true", help="report what would happen; change nothing")
     parser.add_argument("--now", action="store_true", help="do not wait for playback to stop")
     args = parser.parse_args(argv)
+    manual = not args.check and take_request(ROOT)
     try:
         installed = importlib.metadata.version("bigscreen-bridge")
     except importlib.metadata.PackageNotFoundError:
@@ -321,10 +427,11 @@ def main(argv=None):
         install=make_install(ROOT),
         health=make_health(args.config),
         restart=restart,
-        sleep=time.sleep,
+        sleep=make_wait(ROOT),
         log=lambda line: print(line, flush=True),
         check=args.check,
         now=args.now,
+        manual=manual,
     )
 
 

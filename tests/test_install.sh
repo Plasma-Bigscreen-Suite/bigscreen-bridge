@@ -59,6 +59,8 @@ grep -q "$HOME/.local/share/bigscreen-status" "$desktop" || fail "status launche
 [ -f "$HOME/.config/systemd/user/bigscreen-bridge-update.timer" ] || fail "timer not installed"
 grep -q "enable --now bigscreen-bridge-update.timer" "$LOG" || fail "timer not enabled"
 grep -q "restart bigscreen-bridge.service" "$LOG" || fail "bridge not restarted"
+[ "$(readlink "$HOME/.local/bin/bigscreen-bridge")" = "$share/venv/bin/bigscreen-bridge" ] \
+    || fail "bigscreen-bridge is not linked into ~/.local/bin through the venv link"
 
 # Following pre-releases, without automatic updates: settings change, timer goes.
 : > "$LOG"
@@ -77,6 +79,15 @@ count=$(find "$share/venvs" -mindepth 1 -maxdepth 1 | wc -l | tr -d ' ')
 [ "$count" = 2 ] || fail "$count venvs kept, expected 2: $(ls "$share/venvs")"
 [ -d "$before" ] || fail "the previously linked venv was pruned"
 if [ ! -d "$(linked)" ] || [ "$(linked)" = "$before" ]; then fail "no new venv linked"; fi
+
+# A command of someone else's in ~/.local/bin is left alone.
+rm "$HOME/.local/bin/bigscreen-bridge"
+echo '#!/bin/sh' > "$HOME/.local/bin/bigscreen-bridge"
+sh scripts/install-tv.sh > "$work/out.log" 2>&1 || { cat "$work/out.log"; fail "install with a foreign command exited non-zero"; }
+[ ! -L "$HOME/.local/bin/bigscreen-bridge" ] && [ "$(cat "$HOME/.local/bin/bigscreen-bridge")" = '#!/bin/sh' ] \
+    || fail "a foreign bigscreen-bridge command was replaced"
+grep -q "is not a link; left as it is" "$work/out.log" || fail "no message about the foreign command"
+rm "$HOME/.local/bin/bigscreen-bridge"
 
 # A re-run whose pip fails leaves the working venv linked and in place.
 before=$(linked)

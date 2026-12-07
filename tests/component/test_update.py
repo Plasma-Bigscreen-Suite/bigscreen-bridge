@@ -3,13 +3,20 @@
 import hashlib
 import io
 import json
+import stat
 import tarfile
+from types import SimpleNamespace
 
 import pytest
 from bigscreen_bridge.update import (
     UpdateError,
+    make_wait,
+    read_json,
+    record,
     run,
+    take_request,
     verify_and_extract,
+    write_request,
 )
 
 STABLE = {"tag_name": "v0.3.1", "prerelease": False, "draft": False}
@@ -213,3 +220,124 @@ def test_health_asks_the_address_the_bridge_listens_on(tmp_path, host, expected)
     config.write_text(json.dumps({"port": 9000, **({"host": host} if host else {})}))
     wanted = f"[{expected}]" if ":" in expected else expected
     assert health_url(config) == f"http://{wanted}:9000/health"
+
+
+# --- what each run records for the bridge, and manual requests ---------------------------------
+
+
+def record_of(tv):
+    return json.loads((tv.root / "update-status.json").read_text())
+
+
+def test_every_run_records_what_it_found_and_did(tmp_path):
+    tv = Tv(tmp_path)
+    assert tv.run() == 0
+    recorded = record_of(tv)
+    assert recorded["phase"] == "idle" and recorded["latest"] == "0.3.1" and recorded["check_error"] is None
+    assert (
+        recorded["release_url"]
+        == "https://github.com/Plasma-Bigscreen-Suite/bigscreen-bridge/releases/tag/v0.3.1"
+    )
+    assert recorded["last"]["outcome"] == "updated" and recorded["last"]["from"] == "0.3.0"
+    assert recorded["last"]["message"] == "Updated 0.3.0 -> 0.3.1"
+
+
+def test_a_failed_check_keeps_the_last_known_release(tmp_path):
+    tv = Tv(tmp_path, update={"auto": False})
+    tv.run()
+    tv.releases = UpdateError("GitHub unreachable (URLError)")
+    assert tv.run() == 0
+    recorded = record_of(tv)
+    assert recorded["latest"] == "0.3.1" and recorded["check_error"] == "GitHub unreachable (URLError)"
+    assert recorded["phase"] == "idle"
+
+
+def test_outcomes_are_recorded(tmp_path):
+    tv = Tv(tmp_path / "rollback", healthy=False)
+    tv.run()
+    assert record_of(tv)["last"]["outcome"] == "rolled_back"
+    tv.healthy = True
+    tv.run()
+    assert record_of(tv)["last"]["outcome"] == "skipped"
+    tv = Tv(tmp_path / "postponed", playing=True)
+    tv.run()
+    assert record_of(tv)["last"]["outcome"] == "postponed" and record_of(tv)["phase"] == "idle"
+    tv = Tv(tmp_path / "up-to-date", releases=[])
+    tv.run()
+    assert record_of(tv)["latest"] is None and "last" not in record_of(tv)
+
+
+def test_a_manual_run_installs_even_with_automatic_updates_off_and_retries_a_failed_release(tmp_path):
+    tv = Tv(tmp_path, update={"auto": False})
+    tv.install = lambda release: tv.installed.append(release["tag_name"])
+    (tv.root / "update-state.json").write_text(json.dumps({"failed": "0.3.1"}))
+    assert tv.run(manual=True) == 0
+    assert tv.installed == ["v0.3.1"] and tv.sleeps == []
+    assert not (tv.root / "update-state.json").exists()
+
+
+def test_a_manual_request_ends_the_wait_for_playback(tmp_path):
+    tv = Tv(tmp_path, playing=True)
+    phases = []
+
+    def asked(seconds):
+        phases.append(record_of(tv)["phase"])
+        return True
+
+    tv.sleeps = SimpleNamespace(append=asked)
+    assert tv.run() == 0 and tv.installed == ["v0.3.1"] and phases == ["waiting"]
+    assert "asked for by hand" in tv.lines[0]
+
+
+def test_requests_are_taken_once_and_only_while_fresh(tmp_path):
+    now = [1000.0]
+    clock = lambda: now[0]  # noqa: E731
+    assert take_request(tmp_path, clock) is False
+    write_request(tmp_path, clock)
+    assert stat.S_IMODE((tmp_path / "update-request.json").stat().st_mode) == 0o600
+    assert take_request(tmp_path, clock) is True and take_request(tmp_path, clock) is False
+    write_request(tmp_path, clock)
+    now[0] += 601
+    assert take_request(tmp_path, clock) is False and not (tmp_path / "update-request.json").exists()
+    (tmp_path / "update-request.json").write_text("[1]")
+    assert take_request(tmp_path, clock) is False
+
+
+def test_the_wait_ends_early_for_a_request(tmp_path):
+    now, naps = [0.0], []
+
+    def nap(seconds):
+        naps.append(seconds)
+        now[0] += seconds
+        if len(naps) == 3:
+            write_request(tmp_path, lambda: now[0])
+
+    assert make_wait(tmp_path, lambda: now[0], nap)(600) is True and naps == [5, 5, 5]
+    naps.clear()
+    assert (
+        make_wait(tmp_path, lambda: now[0], lambda s: (naps.append(s), now.__setitem__(0, now[0] + s)))(12)
+        is False
+    )
+    assert naps == [5, 5, 2]
+
+
+def test_records_never_stop_an_update(tmp_path):
+    blocked = tmp_path / "share"
+    blocked.write_text("a file where the install root should be")
+    record(blocked, phase="checking")
+    assert read_json(blocked / "update-status.json") == {}
+    (tmp_path / "list.json").write_text("[]")
+    assert read_json(tmp_path / "list.json") == {}
+
+
+def test_main_takes_a_manual_request_but_check_leaves_it(monkeypatch, tmp_path):
+    from bigscreen_bridge import update
+
+    seen = []
+    monkeypatch.setattr(update, "ROOT", tmp_path)
+    monkeypatch.setattr(update, "run", lambda config, **kwargs: seen.append(kwargs) or 0)
+    write_request(tmp_path)
+    assert update.main(["--config", str(tmp_path / "c.json"), "--check"]) == 0
+    assert seen[-1]["manual"] is False and (tmp_path / "update-request.json").exists()
+    assert update.main(["--config", str(tmp_path / "c.json")]) == 0
+    assert seen[-1]["manual"] is True and not (tmp_path / "update-request.json").exists()

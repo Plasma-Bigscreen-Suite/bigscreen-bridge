@@ -350,7 +350,8 @@ async def test_every_entity_has_a_translated_name(coordinator):
         elif key in ("assist_state", "ambient_source", "ambient_style", "assist_wake_word_mode"):
             # Ambient's collections are named by the television, so that select has no state strings.
             assert set(text[platform][key]["state"]) == set(entity.options), key
-    assert {k for keys in text.values() for k in keys} == set(found)
+    # The bridge's own update entity is not a component's (test_ha_update.py checks its name).
+    assert {k for platform, keys in text.items() if platform != "update" for k in keys} == set(found)
 
 
 EXISTING = {

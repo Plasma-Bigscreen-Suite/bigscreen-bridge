@@ -8,7 +8,7 @@ All three sit at `/org/bigscreen/Bridge` beside the KWin receiver and the Status
     End(s id)                          resume what this interruption paused, if still untouched
     List() -> s                        JSON [{"id", "owner", "reason", "players"}]
   org.bigscreen.Bridge.Control
-    Execute(s request) -> s            a small allow-list of the WebSocket commands
+    Execute(s request) -> s            a small allow-list of the WebSocket commands (and updates)
   org.bigscreen.Bridge.Requests
     Glance(s request) -> s             a camera request for Home Assistant to resolve
 
@@ -33,7 +33,19 @@ UNKNOWN_OWNER = "org.bigscreen.Bridge.Error.UnknownOwner"
 INVALID_OWNER = "org.bigscreen.Bridge.Error.InvalidOwner"
 COMPONENTS = ("glance", "ambient", "assist")
 CONTROL_COMMANDS = frozenset(
-    ("get_state", "focus", "play", "pause", "stop", "seek", "set_volume", "mute", "unmute")
+    (
+        "get_state",
+        "focus",
+        "play",
+        "pause",
+        "stop",
+        "seek",
+        "set_volume",
+        "mute",
+        "unmute",
+        "update_check",
+        "update_install",
+    )
 )
 REQUEST_LIMIT = 16384  # bytes
 # The components' closed list of error codes (contracts section 1).
@@ -58,6 +70,8 @@ RENAMED = {
     "state_not_confirmed": "timeout",
     "unknown_app": "not_found",
     "not_installed": "not_found",
+    "playing": "busy",  # update_install while something plays: ask, then send even_if_playing
+    "up_to_date": "not_found",  # update_install with no newer release
 }
 
 
