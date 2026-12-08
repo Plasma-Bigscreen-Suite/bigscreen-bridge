@@ -1,6 +1,6 @@
-# Living Room Bridge
+# Velune Bridge
 
-> **Independent project:** Living Room Bridge is part of the [Living Room Suite](https://github.com/Plasma-Bigscreen-Suite), an unofficial, independent project for Linux television setups. It is not affiliated with or endorsed by KDE. Existing repository, release, package, command and service identifiers remain unchanged during the naming transition.
+> **Independent project:** Velune Bridge is part of the [Velune](https://github.com/Plasma-Bigscreen-Suite), an unofficial, independent project for Linux television setups. It is not affiliated with or endorsed by KDE. Existing repository, release, package, command and service identifiers remain unchanged during the naming transition.
 
 KDE Plasma 6 Bigscreen / Home Assistant integration: an app launcher and window
 controller, typed deep links into Couchside, Stremio TV, Flimmer and VacuumTube, and
