@@ -5,6 +5,7 @@ import logging
 import os
 import stat
 
+import aiohttp
 import pytest
 from bigscreen_bridge.adapters import BridgeError
 from bigscreen_bridge.pairing import LIFETIME, MAX_FAILURES, Pairing
@@ -130,6 +131,34 @@ def test_revoking_a_client_takes_effect_without_a_restart(pairing, tmp_path, cap
     assert main(["--config-dir", str(tmp_path), "revoke", client_id]) == 0
     assert not pairing.accepts(token)  # the running bridge notices the file change
     assert pairing.public()["reason"] == "unpaired"  # nothing paired again: a code returns
+
+
+@pytest.mark.parametrize("action", ["command", "state"])
+async def test_revoking_an_open_connection_denies_commands_and_state(bridge, pairing, tmp_path, action):
+    from bigscreen_bridge.pairing import main
+
+    b, http = bridge
+    b.pairing = pairing
+    token = pairing.redeem(pairing.public()["code"], "Old HA")
+    client_id = pairing.clients[0]["id"]
+    async with (
+        http.ws_connect("/ws", headers={"Authorization": "Bearer " + token}) as revoked,
+        http.ws_connect("/ws", headers=AUTH) as retained,
+    ):
+        assert (await revoked.receive_json())["type"] == "state"
+        assert (await retained.receive_json())["type"] == "state"
+        assert main(["--config-dir", str(tmp_path), "revoke", client_id]) == 0
+        assert not pairing.accepts(token)
+        if action == "command":
+            await revoked.send_json({"id": "after-revoke", "command": "get_state"})
+        else:
+            await b.notify()
+            assert (await retained.receive_json())["type"] == "state"
+        frame = await revoked.receive(timeout=2)
+        assert frame.type == aiohttp.WSMsgType.CLOSE
+        assert frame.data == 1008
+        await retained.send_json({"id": "still-authorized", "command": "get_state"})
+        assert (await retained.receive_json())["ok"] is True
 
 
 def test_an_unreadable_clients_file_leaves_only_the_configured_token(tmp_path, caplog):
