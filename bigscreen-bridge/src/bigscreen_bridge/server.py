@@ -198,6 +198,7 @@ class Bridge:
         self.diagnostics.protect(config.get("token"))
         self.installed = set()
         self.clients = set()
+        self.client_auth = {}  # client -> handshake credential, checked again before every frame
         self.close_reasons = {}  # client -> why the bridge itself dropped it
         self.publishers = []  # extra transports told about every state change
         self.lock = asyncio.Lock()
@@ -464,9 +465,19 @@ class Bridge:
             return json.dumps(refusal(exc.code, str(exc), request_id))
         return json.dumps({"id": request_id, "ok": True, "result": {"delivered": True}})
 
+    async def client_authorized(self, client):
+        header = self.client_auth.get(client)
+        if header is not None and not self.authorized(header):
+            self.close_reasons[client] = "revoked"
+            await client.close(code=1008)
+            return False
+        return True
+
     async def send(self, client, data):
         try:
             async with asyncio.timeout(5):
+                if not await self.client_authorized(client):
+                    return
                 await client.send_json(data)
         except (ConnectionError, RuntimeError, TimeoutError) as exc:
             if client in self.clients:
@@ -899,23 +910,28 @@ class Bridge:
         )
 
     async def websocket(self, request):
-        if request.headers.get("Origin") or not self.authorized(request.headers.get("Authorization", "")):
+        authorization = request.headers.get("Authorization", "")
+        if request.headers.get("Origin") or not self.authorized(authorization):
             raise web.HTTPUnauthorized()
         ws = web.WebSocketResponse(max_msg_size=16384, heartbeat=20)
         await ws.prepare(request)
         self.clients.add(ws)
+        self.client_auth[ws] = authorization
         self.diagnostics.ws_connected()
         cache = OrderedDict()
         unexpected = False
         await self.send(ws, self.snapshot())
         try:
             async for msg in ws:
+                if not await self.client_authorized(ws):
+                    break
                 if msg.type != web.WSMsgType.TEXT:
                     unexpected = msg.type != web.WSMsgType.ERROR
                     break
                 await self.send(ws, await self.handle(msg.data, cache))
         finally:
             self.clients.discard(ws)
+            self.client_auth.pop(ws, None)
             reason = self.close_reasons.pop(ws, None) or close_reason(ws, unexpected)
             self.diagnostics.ws_disconnected(reason)
             LOG.info("WebSocket client closed (%s)", reason)

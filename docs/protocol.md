@@ -410,7 +410,11 @@ and case in the code are ignored. Errors are `{"ok": false, "error": {"code",
 - Each client gets its own token; only its SHA-256 hash is stored, in
   `clients.json` (mode 0600) beside the config. The WebSocket accepts these tokens
   and the config's `token`. `bigscreen-bridge-clients revoke <id>` removes one, and
-  the running bridge stops accepting it at once.
+  the running bridge stops accepting it at once. Existing WebSockets recheck authorization
+  before dispatching commands and before sending state or events. A revoked connection is
+  closed with policy-violation code 1008 on its next command or outbound frame, without
+  processing that command or sending that frame. An idle connection is checked when it next
+  has traffic; revocation does not undo a command already dispatched.
 - The code is only ever in `Status()` (key `pairing`, `{"code", "reason",
   "expires_at"}` or `null`). It is never in the WebSocket, diagnostics, MQTT or the
   journal. Diagnostics carry `pairing: {"active", "reason", "paired_clients",
