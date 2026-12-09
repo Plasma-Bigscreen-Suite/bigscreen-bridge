@@ -258,7 +258,6 @@ async def test_a_value_ambient_does_not_have_never_reaches_it(wired):
 TIMER_FINISHED = {
     "content": {"type": "notification", "title": "Timer finished", "message": "Pasta"},
     "key": "timer.01jh2v3q4r5s6t7v8w9x0y1z2a",
-    "priority": 80,
 }
 
 
@@ -280,7 +279,7 @@ async def test_a_finished_timer_is_announced_as_an_ordinary_notification(wired):
         {"key": "timer.01JH2V3Q"},  # keys are lower case
         {"content": {**TIMER_FINISHED["content"], "message": "x" * 501}},
         {"content": {**TIMER_FINISHED["content"], "message": "Pasta\n"}},
-        {"priority": 101},
+        {"priority": 101},  # if a client ever adds one, it is bounded like any other
     ],
 )
 async def test_a_timer_notification_out_of_bounds_never_reaches_glance(wired, change):

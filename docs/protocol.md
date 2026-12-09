@@ -531,8 +531,8 @@ the television's device and tells Assist about them over Assist's own Home Assis
 connection; Assist finds the television's device by the bridge's `device_id`, which it reads
 from `snapshot.device_id` in the local `Status()` (it is not a secret). A finished timer is
 announced by the Home Assistant integration with an ordinary `glance_show` of a
-`notification`, `key` `timer.<timer id in lower case>` and `priority` 80, checked like any
-other: a key is at most 64 characters of `[a-z0-9_.-]`, a title at most 200 and a message at
+`notification` and `key` `timer.<timer id in lower case>`, without `priority` (Glance's
+default applies), checked like any other: a key is at most 64 characters of `[a-z0-9_.-]`, a title at most 200 and a message at
 most 500 characters without control characters, so the integration shortens a long timer name
 itself.
 
