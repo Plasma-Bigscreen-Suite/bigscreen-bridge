@@ -56,24 +56,64 @@ def _ambient(previous, current):
     return []
 
 
-def _overlay(active):
-    return {key: active.get(key) for key in ("overlay_id", "key", "content_type", "presentation", "priority")}
+# What every overlay event says about the overlay, null when Glance does not report it.
+OVERLAY_FIELDS = ("overlay_id", "key", "content_type", "presentation", "camera", "experience")
+CONTENT_FIELDS = ("key", "content_type", "camera", "experience")  # a keyed show can change these
+UNKNOWN = "unknown"  # a dismissal Glance gave no reason for (a Glance from before reasons)
+GONE = "unavailable"  # Glance left the bus while it showed the overlay
+PREEMPTED = "preempted"  # a higher priority overlay took the screen; this one waits in the queue
+RECORDS = "overlay_events"  # Glance's feature: it records every dismissal in `last_dismissed`
+
+
+def _overlay(active, *extra):
+    return {key: active.get(key) for key in OVERLAY_FIELDS + extra}
+
+
+def _dismissed(overlay, reason=UNKNOWN):
+    return (
+        "overlay_dismissed",
+        {**_overlay(overlay), "reason": reason if isinstance(reason, str) else UNKNOWN},
+    )
+
+
+def _new_dismissal(previous, current):
+    """Glance's record of its latest dismissal, when it is not the one seen last time."""
+    record = _object(current.get("last_dismissed"))
+    return record if record and record != _object(previous.get("last_dismissed")) else None
+
+
+def _records(state):
+    features = state.get("features")
+    return isinstance(features, list) and RECORDS in features
 
 
 def _glance(previous, current):
     events = []
     before, after = _object(previous.get("active")), _object(current.get("active"))
+    record = _new_dismissal(previous, current)
+    gone = before and (not after or before.get("overlay_id") != after.get("overlay_id"))
+    matched = gone and record and record.get("overlay_id") == before.get("overlay_id")
+    if matched:
+        # Glance's record carries the reason; the overlay as last seen fills in what it leaves out.
+        events.append(_dismissed({**before, **record}, record.get("reason")))
+    elif gone and not after:
+        events.append(_dismissed(before))
+    elif gone and _records(current):
+        # Glance records every dismissal: one that left the screen without a record was sent back
+        # to the queue. Without records it stays unreported, as before.
+        events.append(("overlay_hidden", {**_overlay(before), "reason": PREEMPTED}))
+    if record and not matched:
+        # One that came and went between two reads, or a queued one: Glance's record is all there is.
+        events.append(_dismissed(record, record.get("reason")))
     if after and (not before or before.get("overlay_id") != after.get("overlay_id")):
-        events.append(("overlay_shown", _overlay(after)))
-    elif before and not after:
-        events.append(("overlay_dismissed", {"overlay_id": before.get("overlay_id")}))
+        events.append(("overlay_shown", _overlay(after, "priority", "expires_at")))
     elif before and after:
+        if any(before.get(key) != after.get(key) for key in CONTENT_FIELDS):
+            events.append(("overlay_updated", _overlay(after)))  # a keyed show replaced it in place
         was = PRESENTATIONS.get(before.get("presentation"), 0)
         now = PRESENTATIONS.get(after.get("presentation"), 0)
         if now != was:
-            name = "overlay_expanded" if now > was else "overlay_minimized"
-            data = {"overlay_id": after.get("overlay_id"), "presentation": after.get("presentation")}
-            events.append((name, data))
+            events.append(("overlay_expanded" if now > was else "overlay_minimized", _overlay(after)))
     was, now = previous.get("experience"), current.get("experience")
     if was != now:
         if was is not None:
@@ -93,6 +133,9 @@ def derive(previous, current):
         if name in current and name not in previous:
             events.append(("component_available", {"component": name}))  # its arrival only
         elif name in previous and name not in current:
+            showing = _object(previous[name].get("active")) if name == "glance" else None
+            if showing:  # its overlay went with it; said first, while the component still counts
+                events.append(_dismissed(showing, GONE))
             events.append(("component_unavailable", {"component": name}))
         elif name in current:
             events += rule(previous[name], current[name])
