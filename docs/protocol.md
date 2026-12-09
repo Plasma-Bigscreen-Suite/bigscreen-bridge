@@ -441,7 +441,7 @@ sections 1 to 6). The snapshot gains two keys:
   owner and its last `get_state` was valid: `protocol` 1, the right `component`, a known
   `state`, a boolean `ready`, `capabilities` a list of strings, and at most 16 KiB of
   JSON. Anything else counts as absent. A component that leaves the bus disappears at once.
-- `features`: `["components", "events", "interruptions"]`.
+- `features`: `["components", "events", "interruptions", "overlay_lifecycle"]`.
 
 Both keys are new; a client that does not know them ignores them. Component state
 carries no clock, so a change in it is always pushed.
@@ -678,13 +678,15 @@ derives them by comparing successive component states:
 | `assist_completed` | `outcome`: `done`, `cancelled` or `error` |
 | `ambient_started` | `source`, `collection` |
 | `ambient_stopped` | none |
-| `overlay_shown` | `overlay_id`, `key`, `content_type`, `presentation`, `priority` |
-| `overlay_expanded`, `overlay_minimized` | `overlay_id`, `presentation` |
-| `overlay_dismissed` | `overlay_id` |
+| `overlay_shown` | the overlay's fields (below), `priority`, `expires_at` |
+| `overlay_expanded`, `overlay_minimized` | the overlay's fields, `presentation` the new one |
+| `overlay_updated` | the overlay's fields |
+| `overlay_hidden` | the overlay's fields, `reason` |
+| `overlay_dismissed` | the overlay's fields, `presentation` the last one, `reason` |
 | `experience_opened`, `experience_closed` | `experience` |
 
-A component that appears reports only `component_available`, whatever it shows. An
-overlay replaced by another is `overlay_shown`, not dismissed. `assist_completed.outcome`
+A component that appears reports only `component_available`, whatever it shows.
+`assist_completed.outcome`
 is Assist's `last_outcome` when it reports one; otherwise it is inferred from the state
 it left (`error` → `error`; `responding`, `executing` → `done`; any other → `cancelled`).
 Data values are ids, types and numbers only, at most 128 characters: never titles, URLs
@@ -692,6 +694,43 @@ or anything a person said. Events are not sent over MQTT.
 
 `glance_request` (see above) is the one event a client is asked to act on: Home Assistant
 answers it with an ordinary `glance_show` or `glance_open` carrying signed sources.
+
+### An overlay's life
+
+The snapshot key `features` lists `overlay_lifecycle` for a bridge that reports overlays as
+described here (`components`, `events`, `interruptions` and `overlay_lifecycle`). Every overlay
+event carries the overlay's fields `overlay_id`, `key`, `content_type`, `presentation`, `camera`
+(the entity of a single camera, else null) and `experience` (the experience id, else null), null
+when Glance does not report one. They are derived from successive Glance states (`active`, and
+`last_dismissed` from a Glance with the `overlay_events` feature):
+
+- `overlay_shown`: an overlay came on screen, new or back from the queue. `expires_at` (UTC
+  seconds) is null for one shown until it is dismissed (`glance_show` with `duration` 0).
+- `overlay_expanded`, `overlay_minimized`: its presentation grew or shrank.
+- `overlay_updated`: a `glance_show` with the same `key` changed its `key`, `content_type`,
+  `camera` or `experience` in place; `overlay_id` stays the same.
+- `overlay_hidden`, `reason` `preempted`: a higher priority overlay took the screen and this one
+  waits in Glance's queue; it comes back with `overlay_shown`. Only a Glance with
+  `overlay_events` tells this apart; with an older one only the other overlay's `overlay_shown`
+  is sent.
+- `overlay_dismissed`: it is gone for good. `reason` is Glance's own (`last_dismissed.reason`:
+  `timeout`; `user`, a person pressed Back or a button on the remote, spoke or used the command
+  line; `command`, an automation through the bridge; `locked`; `error`, a camera without a
+  picture for 2 minutes), `unavailable` when Glance left the session bus while it showed the
+  overlay (sent before `component_unavailable`), or `unknown` from a Glance that reports no
+  reason. An overlay that came and went between two reads of Glance's state, and a queued one
+  that was dismissed, are reported from `last_dismissed` alone, with the fields it has.
+
+Events go only to the clients connected when they happen; they are never stored or sent again.
+A client that connects reads the overlay on screen from `components.glance.active` and the last
+dismissal from `components.glance.last_dismissed` in its first state frame.
+
+`glance_expand`, `glance_minimize` and `glance_dismiss` also take `key` (`[a-z0-9_.-]`, 1 to 64
+characters) instead of `overlay_id`; with `overlay_id` or `all` as well it is `invalid_request`.
+A Glance with the `key_targets` feature gets the key itself (and also dismisses a queued
+overlay by it). For an older Glance the bridge looks the key up in `active` and forwards that overlay's `overlay_id`;
+`not_found` when no overlay with that key is on screen. An overlay shown with `duration` 0 stays
+until one of these, a person, or Glance itself (session lock, a dead camera) ends it.
 
 ## The active application under an overlay
 

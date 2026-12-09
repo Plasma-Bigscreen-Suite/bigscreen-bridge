@@ -50,6 +50,8 @@ derived from their state to clients. Programs on the TV can use the same interru
 and a small set of commands over the session bus. See the protocol's
 [Components](docs/protocol.md#components-glance-ambient-and-assist) section; this has
 been tested against stand-in components, not yet with the components on a TV.
+How an overlay comes, changes and goes (and why it went) is described in
+[An overlay's life](docs/protocol.md#an-overlays-life).
 
 ## Install the KDE bridge
 
