@@ -81,6 +81,8 @@ async def test_status_interface_is_read_only_and_signals_without_data(bridge, re
     status_method = StatusInterface._get_methods(status)[0]  # what the bus invokes for a call
     data = json.loads(status_method.fn(status))
     assert set(data) == {"snapshot", "diagnostics", "pairing"} and data["snapshot"] == b.snapshot()
+    # Assist reads the bridge's device id here to ask Home Assistant for this television's timers.
+    assert data["snapshot"]["device_id"] == b.config["device_id"]
     assert "a" * 48 not in json.dumps(data)
     status.StatusChanged()
     assert bus.signals == [(INTERFACE, "StatusChanged", "", [])]

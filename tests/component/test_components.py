@@ -254,6 +254,45 @@ async def test_a_value_ambient_does_not_have_never_reaches_it(wired):
     assert ambient.requests == []
 
 
+# What the Home Assistant integration sends when a voice timer of this television finishes.
+TIMER_FINISHED = {
+    "content": {"type": "notification", "title": "Timer finished", "message": "Pasta"},
+    "key": "timer.01jh2v3q4r5s6t7v8w9x0y1z2a",
+    "priority": 80,
+}
+
+
+async def test_a_finished_timer_is_announced_as_an_ordinary_notification(wired):
+    _, http, start = wired
+    glance = await start("glance")
+    glance.replies["show"] = {"overlay_id": "ov-7"}
+    async with http.ws_connect("/ws", headers=AUTH) as ws:
+        await ws.receive_json()
+        reply, _ = await ask(ws, {"id": "t1", "command": "glance_show", **TIMER_FINISHED})
+    assert reply["ok"] and reply["result"] == {"overlay_id": "ov-7"}
+    assert glance.requests == [{"id": "t1", "command": "show", **TIMER_FINISHED}]
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"key": "timer." + "a" * 59},  # longer than a key may be
+        {"key": "timer.01JH2V3Q"},  # keys are lower case
+        {"content": {**TIMER_FINISHED["content"], "message": "x" * 501}},
+        {"content": {**TIMER_FINISHED["content"], "message": "Pasta\n"}},
+        {"priority": 101},
+    ],
+)
+async def test_a_timer_notification_out_of_bounds_never_reaches_glance(wired, change):
+    _, http, start = wired
+    glance = await start("glance")
+    async with http.ws_connect("/ws", headers=AUTH) as ws:
+        await ws.receive_json()
+        reply, _ = await ask(ws, {"id": "t1", "command": "glance_show", **TIMER_FINISHED, **change})
+    assert reply["error"]["code"] == "invalid_request"
+    assert glance.requests == []
+
+
 async def test_an_ambient_that_does_not_know_scenery_refuses_it_itself(wired):
     """`scenery` is checked and forwarded; an older Ambient's own refusal reaches the client."""
     _, http, start = wired
