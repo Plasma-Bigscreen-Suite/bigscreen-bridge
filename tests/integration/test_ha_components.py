@@ -16,6 +16,13 @@ from homeassistant.exceptions import HomeAssistantError
 INTEGRATION = Path(components.__file__).parent
 # An integration with the entities for Ambient 0.5 and Assist 0.5 (an older checkout has none).
 NEWER = hasattr(components, "AMBIENT_SELECTS")
+# An integration with the overlay on screen and the camera buttons (an older checkout has none).
+try:
+    from custom_components.bigscreen_bridge import overlay
+except ImportError:
+    overlay = None
+OVERLAY_KEYS = {"glance_overlay", "glance_dismiss_camera", "glance_expand_camera"} if overlay else set()
+CAMERA_BUTTONS = {"glance_dismiss_camera", "glance_expand_camera"} & OVERLAY_KEYS  # only with a camera
 PLATFORMS = (
     "switch",
     "select",
@@ -102,6 +109,7 @@ KEYS = {
 if NEWER:
     for _name, _keys in NEWER_KEYS.items():
         KEYS[_name] |= _keys
+KEYS["glance"] |= OVERLAY_KEYS
 
 
 def recorder(b):
@@ -170,20 +178,21 @@ async def test_a_component_that_appears_later_gets_its_entities_once(coordinator
     with_components(coordinator, "ambient")
     with_components(coordinator)
     with_components(coordinator, "ambient", "glance")
-    assert len(added) == 6
-    remove = entry.async_on_unload.call_args.args[0]
-    remove()  # unloading stops the listener
+    assert len(added) == 6 + len(CAMERA_BUTTONS)
+    for remove in [c.args[0] for c in entry.async_on_unload.call_args_list]:
+        remove()  # unloading stops the listeners
     with_components(coordinator, "ambient", "glance", "assist")
-    assert len(added) == 6
+    assert len(added) == 6 + len(CAMERA_BUTTONS)
 
 
 async def test_entities_are_unavailable_while_their_component_is_away(coordinator):
     with_components(coordinator, "glance", "ambient", "assist")
     found, _ = await set_up(coordinator)
-    assert all(e.available for e in found.values())
+    # The camera buttons are there only while Glance shows a camera, which it does not here.
+    assert {key for key, e in found.items() if not e.available} == CAMERA_BUTTONS
     with_components(coordinator, "glance")
     away = {key for key, e in found.items() if not e.available}
-    assert away == (KEYS["ambient"] | KEYS["assist"]) - {"ambient_events", "assist_events"}
+    assert away == (KEYS["ambient"] | KEYS["assist"] | CAMERA_BUTTONS) - {"ambient_events", "assist_events"}
     coordinator.last_update_success = False
     assert not any(e.available for e in found.values())
 
@@ -268,8 +277,30 @@ async def test_each_control_sends_its_command(coordinator, bridge, key, method, 
 def test_every_control_is_in_the_table():
     controls = {k for k, *_ in CONTROLS}
     reads_only = {"glance_active", "ambient_active", "glance_experience", "assist_state", "ambient_pictures"}
+    reads_only.add("glance_overlay")
     events = {"glance_events", "ambient_events", "assist_events"}
-    assert controls == set().union(*KEYS.values()) - reads_only - events
+    # The camera buttons act only while a camera is shown: test_the_camera_buttons below.
+    assert controls == set().union(*KEYS.values()) - reads_only - events - CAMERA_BUTTONS
+
+
+@pytest.mark.skipif(overlay is None, reason="an integration without the camera buttons")
+async def test_the_camera_buttons_act_on_the_camera_on_screen(coordinator, bridge):
+    b, _ = bridge
+    with_components(coordinator, "glance")
+    data = copy.deepcopy(coordinator.data)
+    camera = {"overlay_id": "t-1", "key": "doorbell", "content_type": "camera", "presentation": "passive"}
+    data["components"]["glance"].update(active={**camera, "expandable": True, "camera": "camera.door"})
+    coordinator.async_set_updated_data(data)
+    found, _ = await set_up(coordinator)
+    assert found["glance_overlay"].native_value == "passive"
+    assert found["glance_overlay"].extra_state_attributes["camera"] == "camera.door"
+    sent = recorder(b)
+    await found["glance_expand_camera"].async_press()
+    await found["glance_dismiss_camera"].async_press()
+    assert sent == [
+        {"command": "glance_expand", "overlay_id": "t-1"},
+        {"command": "glance_dismiss", "overlay_id": "t-1"},
+    ]
 
 
 async def test_a_refused_control_raises_a_translated_error(coordinator, bridge):
@@ -409,6 +440,8 @@ async def test_every_entity_has_a_translated_name(coordinator):
         components.ComponentSensor: "sensor",
         components.ComponentEvents: "event",
         getattr(components, "ComponentNumber", None): "number",
+        getattr(overlay, "CameraButton", None): "button",
+        getattr(overlay, "OverlaySensor", None): "sensor",
     }
     for key, entity in found.items():
         platform = platform_of[type(entity)]
@@ -418,7 +451,13 @@ async def test_every_entity_has_a_translated_name(coordinator):
         if platform == "event":
             states = text[platform][key]["state_attributes"]["event_type"]["state"]
             assert set(states) == set(entity.event_types), key
-        elif key in ("assist_state", "ambient_source", "ambient_style", "assist_wake_word_mode") or (
+        elif key in (
+            "assist_state",
+            "ambient_source",
+            "ambient_style",
+            "assist_wake_word_mode",
+            "glance_overlay",
+        ) or (
             platform == "select"
             and key.removeprefix("ambient_") in getattr(components, "AMBIENT_SELECTS", ())
         ):
