@@ -179,6 +179,7 @@ VALID = [
         for style in ("kenburns", "pan", "crossfade", "still", "panorama")
     ),
     *(("ambient_configure", {"picture_shape": shape}) for shape in ("any", "panorama")),
+    *(("ambient_configure", {"scenery": scenery}) for scenery in ("photos", "motion")),
     ("assist_activate", {"source": "home_assistant"}),
     ("assist_activate", {}),
     ("assist_activate", {"source": "home_assistant", "mode": "hold"}),
@@ -290,6 +291,11 @@ INVALID = [
     ("ambient_configure", {"min_resolution": "8k"}),
     ("ambient_configure", {"picture_shape": "square"}),
     ("ambient_configure", {"picture_shape": None}),
+    ("ambient_configure", {"scenery": "video"}),
+    ("ambient_configure", {"scenery": "Motion"}),
+    ("ambient_configure", {"scenery": None}),
+    ("ambient_configure", {"scenery": True}),
+    ("ambient_configure", {"scene": "shore-1"}),  # chosen on the television only
     ("ambient_configure", {"music_players": ["mpd"]}),  # settable only on the television
     ("ambient_configure", {"idle_source": "input_only"}),
     ("assist_activate", {"source": "doorbell"}),

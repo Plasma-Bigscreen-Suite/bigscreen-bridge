@@ -271,6 +271,7 @@ CONFIGURE = {
     "style": choice("kenburns", "pan", "crossfade", "still", "panorama"),
     "min_resolution": choice("any", "hd", "4k", "screen"),
     "picture_shape": choice("any", "panorama"),
+    "scenery": choice("photos", "motion"),
     "interval": number(5, 3600, integer=True),
     "show_clock": flag,
     "show_date": flag,
