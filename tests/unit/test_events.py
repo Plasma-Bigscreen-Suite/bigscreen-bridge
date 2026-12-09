@@ -11,6 +11,7 @@ OVERLAY = {
     "presentation": "passive",
     "title": "Front door",
     "priority": 80,
+    "camera": "camera.front_door",
     "expandable": True,
     "expires_at": 1796000000,
 }
@@ -32,7 +33,8 @@ def test_component_available_and_unavailable():
 def test_a_component_that_appears_reports_only_its_arrival():
     showing = glance(state="passive", active=OVERLAY, experience="camera")
     assert derive({}, showing) == [("component_available", {"component": "glance"})]
-    assert derive(showing, {}) == [("component_unavailable", {"component": "glance"})]
+    # Leaving takes its overlay with it, which is said first (reason `unavailable`).
+    assert [name for name, _ in derive(showing, {})] == ["overlay_dismissed", "component_unavailable"]
 
 
 def test_no_change_no_events():
@@ -97,7 +99,10 @@ def test_overlay_shown_with_ids_and_types_only():
                 "key": "doorbell",
                 "content_type": "camera",
                 "presentation": "passive",
+                "camera": "camera.front_door",
+                "experience": None,
                 "priority": 80,
+                "expires_at": 1796000000,
             },
         )
     ]
@@ -107,13 +112,14 @@ def test_overlay_expanded_minimized_and_dismissed():
     passive = glance(state="passive", active=OVERLAY)
     full = glance(state="fullscreen", active=overlay(presentation="fullscreen"))
     interactive = glance(state="interactive", active=overlay(presentation="interactive"))
-    expanded = ("overlay_expanded", {"overlay_id": "ov-1", "presentation": "fullscreen"})
-    assert derive(passive, full) == [expanded]
-    assert derive(full, interactive) == [
-        ("overlay_minimized", {"overlay_id": "ov-1", "presentation": "interactive"})
-    ]
-    assert derive(full, passive) == [("overlay_minimized", {"overlay_id": "ov-1", "presentation": "passive"})]
-    assert derive(passive, glance()) == [("overlay_dismissed", {"overlay_id": "ov-1"})]
+    same = {"overlay_id": "ov-1", "key": "doorbell", "content_type": "camera", "camera": "camera.front_door"}
+    same["experience"] = None
+    assert derive(passive, full) == [("overlay_expanded", {**same, "presentation": "fullscreen"})]
+    assert derive(full, interactive) == [("overlay_minimized", {**same, "presentation": "interactive"})]
+    assert derive(full, passive) == [("overlay_minimized", {**same, "presentation": "passive"})]
+    # A Glance that reports no reason: the overlay as last seen, and `unknown`.
+    dismissed = {**same, "presentation": "passive", "reason": "unknown"}
+    assert derive(passive, glance()) == [("overlay_dismissed", dismissed)]
     assert derive(passive, glance(state="passive", active=overlay(title="Changed"))) == []
 
 
@@ -140,5 +146,16 @@ def test_data_never_carries_text_or_urls():
     url = "https://ha.example/api/camera_proxy/camera.front_door?authSig=secret"
     shown = overlay(title=url, key="k" * 300, content_type="line\nbreak", priority=True)
     events = derive(glance(), glance(active=shown, state="passive"))
-    assert events == [("overlay_shown", {"overlay_id": "ov-1", "presentation": "passive"})]
+    assert events == [
+        (
+            "overlay_shown",
+            {
+                "overlay_id": "ov-1",
+                "presentation": "passive",
+                "camera": "camera.front_door",
+                "experience": None,
+                "expires_at": 1796000000,
+            },
+        )
+    ]
     assert "authSig" not in repr(events)

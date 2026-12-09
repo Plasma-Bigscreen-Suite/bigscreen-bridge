@@ -315,13 +315,16 @@ def _set_wake_word(arguments, state, television):
         raise invalid("A wake word cannot be enabled with mode off")
 
 
+OVERLAY_KEY = matching(KEY)
+BY_KEY = ("expand", "minimize", "dismiss")  # Glance commands that take `key` for the overlay on screen
+
 # By (component, command): Glance and Assist both have a `toggle`.
 VALIDATORS = {
     ("glance", "show"): _show,
     ("glance", "open"): _open,
-    ("glance", "expand"): _only(overlay_id=IDENT),
-    ("glance", "minimize"): _only(overlay_id=IDENT),
-    ("glance", "dismiss"): _only(overlay_id=IDENT, all=flag),
+    ("glance", "expand"): _only(overlay_id=IDENT, key=OVERLAY_KEY),
+    ("glance", "minimize"): _only(overlay_id=IDENT, key=OVERLAY_KEY),
+    ("glance", "dismiss"): _only(overlay_id=IDENT, all=flag, key=OVERLAY_KEY),
     ("glance", "toggle"): _only(),
     ("ambient", "start"): _only(reason=matching(REASON)),
     ("ambient", "stop"): _only(),
@@ -336,6 +339,33 @@ VALIDATORS = {
 }
 
 
+def _by_key(arguments, state):
+    """`key` names an overlay instead of `overlay_id`.
+
+    A Glance with the `overlay_events` feature takes `key` itself. An older one takes an
+    `overlay_id` only, so the bridge looks the key up in its `active` overlay and forwards that
+    overlay's id; `not_found` when no overlay with that key is on screen.
+    """
+    if "key" not in arguments:
+        return arguments
+    if arguments.keys() & {"overlay_id", "all"}:
+        raise invalid("Give key, overlay_id or all, not more than one")
+    features = state.get("features")
+    if isinstance(features, list) and "overlay_events" in features:
+        return arguments  # this Glance takes `key` itself, and also dismisses a queued overlay by it
+    active = state.get("active")
+    active = active if isinstance(active, dict) else {}
+    overlay_id = active.get("overlay_id")
+    # Glance's own id is checked like one from a client before it is sent back to Glance.
+    if (
+        active.get("key") != arguments["key"]
+        or not isinstance(overlay_id, str)
+        or not ID.fullmatch(overlay_id)
+    ):
+        raise BridgeError("not_found", "No overlay with this key is on screen")
+    return {"overlay_id": overlay_id}
+
+
 def _capable(target, state):
     capabilities = state.get("capabilities")
     if not isinstance(capabilities, list) or target not in capabilities:
@@ -348,7 +378,7 @@ def validate(command, request, state):
     _capable(target, state)
     arguments = {key: value for key, value in request.items() if key not in ("id", "command")}
     VALIDATORS[component, target](arguments, state, False)
-    return arguments
+    return _by_key(arguments, state) if component == "glance" and target in BY_KEY else arguments
 
 
 def validate_request(payload, state):

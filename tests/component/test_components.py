@@ -14,7 +14,7 @@ from bigscreen_bridge.sessions import SessionController
 from component_peers import state_of, until
 from test_sessions import Registry
 
-FEATURES = ["components", "events", "interruptions"]
+FEATURES = ["components", "events", "interruptions", "overlay_lifecycle"]
 
 
 async def on_bus(connection):
@@ -410,7 +410,10 @@ async def test_events_follow_the_state_frame(wired):
         "key": None,
         "content_type": None,
         "presentation": "passive",
+        "camera": None,
+        "experience": None,
         "priority": None,
+        "expires_at": None,
     }
     assert isinstance(event["at"], float)
 
