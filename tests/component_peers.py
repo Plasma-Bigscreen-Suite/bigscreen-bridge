@@ -63,6 +63,9 @@ STATES = {
         "relocate_minutes": 5,
         "min_resolution": "any",
         "picture_shape": "any",
+        # The Ambient release with motion scenery.
+        "scenery": "photos",
+        "footage": {"available": False, "scene": None, "offline": []},
         "pictures": {
             "total": 120,
             "eligible": 96,

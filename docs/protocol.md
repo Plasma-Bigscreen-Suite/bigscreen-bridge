@@ -465,6 +465,7 @@ each against the same sets and ranges, `CONFIGURE` in `component_commands.py`):
 | `style` | `kenburns`, `pan`, `crossfade`, `still`, `panorama` (pan panoramas only; the Ambient release after 0.5.0) |
 | `min_resolution` | `any`, `hd`, `4k`, `screen` (Ambient 0.5) |
 | `picture_shape` | `any`, `panorama` (panoramas only; the Ambient release after 0.5.0) |
+| `scenery` | `photos`, `motion` (moving footage instead of photos; the Ambient release with motion scenery) |
 | `interval` | 5 to 3600, whole seconds |
 | `idle_timeout` | 30 to 86400, whole seconds |
 | `albums` | up to 50 ids |
@@ -485,8 +486,12 @@ The Immich address and key, `music_players`, `ignored_inhibitors` and `idle_sour
 the television only. Ambient 0.5 also reports `burn_in_protection`, `clock_position`,
 `text_color`, `relocate_minutes`, `min_resolution` and `pictures` (`{"total", "eligible",
 "too_small", "unknown_size", "showing_all"}`) in its state, and the release after 0.5.0 also
-`picture_shape` and `pictures.not_panorama`; the bridge passes them on. An Ambient that does not
-know a key or value refuses it with `invalid_request`, which the bridge passes on.
+`picture_shape` and `pictures.not_panorama`; the bridge passes them on. The release with motion
+scenery also reports `scenery` and `footage` (`{"available", "scene", "offline"}`: whether footage
+can play now, the scene shown or null, the scenes with an offline copy), passed on unchanged in
+`components.ambient`. The scene itself is chosen on the television only: `configure` from the
+bridge cannot set it. An Ambient that does not know a key or value refuses it with
+`invalid_request`, which the bridge passes on; a client that never sends `scenery` changes nothing.
 
 Assist: `assist_activate` takes `source` and `mode` (`listen`, the default, or `hold`: the turn
 listens until `assist_finish`, at most Assist's `max_hold`). `assist_toggle` (`source`) starts a
@@ -520,6 +525,16 @@ unchanged in `components.glance`.
 
 Camera content sent by a client must carry `sources`; only Home Assistant can make
 them (see Events, `glance_request`).
+
+Voice timers need no bridge command or event of their own. Home Assistant keeps the timers of
+the television's device and tells Assist about them over Assist's own Home Assistant
+connection; Assist finds the television's device by the bridge's `device_id`, which it reads
+from `snapshot.device_id` in the local `Status()` (it is not a secret). A finished timer is
+announced by the Home Assistant integration with an ordinary `glance_show` of a
+`notification` and `key` `timer.<timer id in lower case>`, without `priority` (Glance's
+default applies), checked like any other: a key is at most 64 characters of `[a-z0-9_.-]`, a title at most 200 and a message at
+most 500 characters without control characters, so the integration shortens a long timer name
+itself.
 
 ## Media interruptions
 
