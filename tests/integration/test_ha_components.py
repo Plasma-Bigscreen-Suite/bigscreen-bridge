@@ -16,6 +16,8 @@ from homeassistant.exceptions import HomeAssistantError
 INTEGRATION = Path(components.__file__).parent
 # An integration with the entities for Ambient 0.5 and Assist 0.5 (an older checkout has none).
 NEWER = hasattr(components, "AMBIENT_SELECTS")
+# An integration with Ambient's scenery select and footage sensor (the Ambient release after 0.5.0).
+SCENERY = "scenery" in getattr(components, "AMBIENT_SELECTS", {})
 PLATFORMS = (
     "switch",
     "select",
@@ -42,6 +44,8 @@ STATES = {
         "clock_position": "moving",
         "text_color": "shifting",
         "relocate_minutes": 5,
+        "scenery": "photos",
+        "footage": {"available": True, "scene": None, "offline": []},
         "pictures": {
             "total": 120,
             "eligible": 96,
@@ -99,6 +103,8 @@ KEYS = {
         "assist_events",
     },
 }
+if SCENERY:
+    NEWER_KEYS["ambient"] |= {"ambient_scenery", "ambient_footage"}
 if NEWER:
     for _name, _keys in NEWER_KEYS.items():
         KEYS[_name] |= _keys
@@ -242,6 +248,7 @@ if NEWER:
                 ("burn_in_protection", "strong"),
                 ("clock_position", "bottom_left"),
                 ("text_color", "dim"),
+                *((("scenery", "motion"),) if SCENERY else ()),
             )
         ),
         (
@@ -268,6 +275,7 @@ async def test_each_control_sends_its_command(coordinator, bridge, key, method, 
 def test_every_control_is_in_the_table():
     controls = {k for k, *_ in CONTROLS}
     reads_only = {"glance_active", "ambient_active", "glance_experience", "assist_state", "ambient_pictures"}
+    reads_only |= {"ambient_footage"}
     events = {"glance_events", "ambient_events", "assist_events"}
     assert controls == set().union(*KEYS.values()) - reads_only - events
 
@@ -515,8 +523,10 @@ async def test_an_older_ambient_and_assist_leave_the_newer_entities_unavailable(
         "text_color",
         "relocate_minutes",
         "pictures",
+        "scenery",
+        "footage",
     ):
-        del data["components"]["ambient"][key]
+        data["components"]["ambient"].pop(key, None)
     data["components"]["assist"]["capabilities"] = [
         "activate",
         "cancel",
@@ -559,7 +569,7 @@ async def test_the_fine_tuning_and_counts_are_hidden_by_default(coordinator):
         "ambient_relocate_minutes",
         "ambient_pictures",
         "assist_toggle",
-    }
+    } | ({"ambient_footage"} if SCENERY else set())
     category = {key: entity.entity_category for key, entity in found.items() if entity.entity_category}
     assert category == {
         "ambient_min_resolution": EntityCategory.CONFIG,
@@ -569,7 +579,11 @@ async def test_the_fine_tuning_and_counts_are_hidden_by_default(coordinator):
         "ambient_text_color": EntityCategory.CONFIG,
         "ambient_relocate_minutes": EntityCategory.CONFIG,
         "ambient_pictures": EntityCategory.DIAGNOSTIC,
-    }
+    } | (
+        {"ambient_scenery": EntityCategory.CONFIG, "ambient_footage": EntityCategory.DIAGNOSTIC}
+        if SCENERY
+        else {}
+    )
 
 
 @newer_only
