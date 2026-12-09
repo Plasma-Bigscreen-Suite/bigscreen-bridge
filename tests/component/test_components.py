@@ -208,6 +208,11 @@ async def test_a_command_is_forwarded_as_one_execute(wired):
         ),
         (
             "ambient",
+            {"command": "ambient_configure", "scenery": "motion"},
+            {"command": "configure", "scenery": "motion"},
+        ),
+        (
+            "ambient",
             {
                 "command": "ambient_configure",
                 "clock_position": "top",
@@ -247,6 +252,45 @@ async def test_a_value_ambient_does_not_have_never_reaches_it(wired):
         reply, _ = await ask(ws, {"id": "c1", "command": "ambient_configure", "clock_position": "center"})
     assert reply["error"] == {"code": "invalid_request", "message": "Unknown option"}
     assert ambient.requests == []
+
+
+async def test_an_ambient_that_does_not_know_scenery_refuses_it_itself(wired):
+    """`scenery` is checked and forwarded; an older Ambient's own refusal reaches the client."""
+    _, http, start = wired
+    ambient = await start("ambient")
+    refusal = {"code": "invalid_request", "message": "Unknown setting: scenery"}
+    ambient.replies["configure"] = {"error": refusal}
+    async with http.ws_connect("/ws", headers=AUTH) as ws:
+        await ws.receive_json()
+        reply, _ = await ask(ws, {"id": "c1", "command": "ambient_configure", "scenery": "photos"})
+    assert reply["ok"] is False and reply["error"] == refusal
+    assert ambient.requests == [{"id": "c1", "command": "configure", "scenery": "photos"}]
+
+
+async def test_a_scenery_ambient_does_not_have_never_reaches_it(wired):
+    _, http, start = wired
+    ambient = await start("ambient")
+    async with http.ws_connect("/ws", headers=AUTH) as ws:
+        await ws.receive_json()
+        reply, _ = await ask(ws, {"id": "c1", "command": "ambient_configure", "scenery": "video"})
+    assert reply["error"] == {"code": "invalid_request", "message": "Unknown option"}
+    assert ambient.requests == []
+
+
+async def test_scenery_and_footage_reach_the_client_as_ambient_reports_them(wired):
+    b, http, start = wired
+    ambient = await start("ambient")
+    footage = {"available": True, "scene": "shore-1", "offline": ["shore-1", "creek-2"]}
+    async with http.ws_connect("/ws", headers=AUTH) as ws:
+        first = await ws.receive_json()
+        assert first["components"]["ambient"]["footage"] == ambient.state["footage"]
+        ambient.change(scenery="motion", footage=footage)
+        await until(lambda: b.components.hooks["ambient"].dirty)
+        await b.components.hooks["ambient"].refresh()
+        await b.notify()
+        frame = await asyncio.wait_for(ws.receive_json(), 5)
+    assert frame["components"]["ambient"]["scenery"] == "motion"
+    assert frame["components"]["ambient"]["footage"] == footage
 
 
 @pytest.mark.parametrize(

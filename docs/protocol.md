@@ -465,6 +465,7 @@ each against the same sets and ranges, `CONFIGURE` in `component_commands.py`):
 | `style` | `kenburns`, `pan`, `crossfade`, `still`, `panorama` (pan panoramas only; the Ambient release after 0.5.0) |
 | `min_resolution` | `any`, `hd`, `4k`, `screen` (Ambient 0.5) |
 | `picture_shape` | `any`, `panorama` (panoramas only; the Ambient release after 0.5.0) |
+| `scenery` | `photos`, `motion` (moving footage instead of photos; the Ambient release with motion scenery) |
 | `interval` | 5 to 3600, whole seconds |
 | `idle_timeout` | 30 to 86400, whole seconds |
 | `albums` | up to 50 ids |
@@ -485,8 +486,12 @@ The Immich address and key, `music_players`, `ignored_inhibitors` and `idle_sour
 the television only. Ambient 0.5 also reports `burn_in_protection`, `clock_position`,
 `text_color`, `relocate_minutes`, `min_resolution` and `pictures` (`{"total", "eligible",
 "too_small", "unknown_size", "showing_all"}`) in its state, and the release after 0.5.0 also
-`picture_shape` and `pictures.not_panorama`; the bridge passes them on. An Ambient that does not
-know a key or value refuses it with `invalid_request`, which the bridge passes on.
+`picture_shape` and `pictures.not_panorama`; the bridge passes them on. The release with motion
+scenery also reports `scenery` and `footage` (`{"available", "scene", "offline"}`: whether footage
+can play now, the scene shown or null, the scenes with an offline copy), passed on unchanged in
+`components.ambient`. The scene itself is chosen on the television only: `configure` from the
+bridge cannot set it. An Ambient that does not know a key or value refuses it with
+`invalid_request`, which the bridge passes on; a client that never sends `scenery` changes nothing.
 
 Assist: `assist_activate` takes `source` and `mode` (`listen`, the default, or `hold`: the turn
 listens until `assist_finish`, at most Assist's `max_hold`). `assist_toggle` (`source`) starts a
