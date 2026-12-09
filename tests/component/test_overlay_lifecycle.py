@@ -28,7 +28,7 @@ DOOR = {
 }
 ABOUT = {key: DOOR[key] for key in ("overlay_id", "key", "content_type", "presentation", "camera")}
 ABOUT["experience"] = None
-RECORDS = ["overlay_events"]  # a Glance that takes `key` itself and records every dismissal
+RECORDS = ["key_targets", "overlay_events"]  # a Glance that takes `key` itself and records dismissals
 
 
 @pytest.fixture

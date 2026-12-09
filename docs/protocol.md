@@ -712,8 +712,8 @@ dismissal from `components.glance.last_dismissed` in its first state frame.
 
 `glance_expand`, `glance_minimize` and `glance_dismiss` also take `key` (`[a-z0-9_.-]`, 1 to 64
 characters) instead of `overlay_id`; with `overlay_id` or `all` as well it is `invalid_request`.
-A Glance with `overlay_events` gets the key itself (and also dismisses a queued overlay by it). For
-an older Glance the bridge looks the key up in `active` and forwards that overlay's `overlay_id`;
+A Glance with the `key_targets` feature gets the key itself (and also dismisses a queued
+overlay by it). For an older Glance the bridge looks the key up in `active` and forwards that overlay's `overlay_id`;
 `not_found` when no overlay with that key is on screen. An overlay shown with `duration` 0 stays
 until one of these, a person, or Glance itself (session lock, a dead camera) ends it.
 

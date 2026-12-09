@@ -342,7 +342,7 @@ VALIDATORS = {
 def _by_key(arguments, state):
     """`key` names an overlay instead of `overlay_id`.
 
-    A Glance with the `overlay_events` feature takes `key` itself. An older one takes an
+    A Glance with the `key_targets` feature takes `key` itself. An older one takes an
     `overlay_id` only, so the bridge looks the key up in its `active` overlay and forwards that
     overlay's id; `not_found` when no overlay with that key is on screen.
     """
@@ -351,7 +351,7 @@ def _by_key(arguments, state):
     if arguments.keys() & {"overlay_id", "all"}:
         raise invalid("Give key, overlay_id or all, not more than one")
     features = state.get("features")
-    if isinstance(features, list) and "overlay_events" in features:
+    if isinstance(features, list) and "key_targets" in features:
         return arguments  # this Glance takes `key` itself, and also dismisses a queued overlay by it
     active = state.get("active")
     active = active if isinstance(active, dict) else {}

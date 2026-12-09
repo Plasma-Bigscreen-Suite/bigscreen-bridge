@@ -63,7 +63,7 @@ def test_the_record_completes_and_corrects_the_overlay_as_last_seen():
     assert events == [("overlay_dismissed", {**ABOUT, "presentation": "fullscreen", "reason": "user"})]
 
 
-RECORDING = {"features": ["overlay_events"]}  # a Glance that records every dismissal
+RECORDING = {"features": ["key_targets", "overlay_events"]}  # the Glance that records dismissals
 GARDEN = {**DOOR, "overlay_id": "ov-2", "key": "garden", "camera": "camera.garden"}
 
 
@@ -253,3 +253,9 @@ def test_show_open_and_toggle_take_no_key_of_this_kind():
     with pytest.raises(BridgeError) as error:
         validate("glance_toggle", {"id": "c", "command": "glance_toggle", "key": "doorbell"}, STATE)
     assert error.value.code == "invalid_request"
+
+
+def test_only_key_targets_means_glance_takes_the_key_itself():
+    state = STATE | {"features": ["overlay_events"]}
+    request = {"id": "c", "command": "glance_dismiss", "key": "doorbell"}
+    assert validate("glance_dismiss", request, state) == {"overlay_id": "ov-1"}
