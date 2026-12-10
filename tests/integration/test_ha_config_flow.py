@@ -6,6 +6,7 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 from custom_components.bigscreen_bridge.config_flow import ConfigFlow
+from homeassistant.config_entries import ConfigEntryState
 
 DEAD = "http://127.0.0.1:9"  # nothing listens on the discard port
 
@@ -127,7 +128,10 @@ async def test_user_step_rate_limited_pairing(coordinator, bridge, tmp_path):
 
 async def test_reauth_accepts_a_new_token_for_the_same_device(coordinator, monkeypatch):
     url = coordinator.entry.data["url"]
-    entry = SimpleNamespace(data={"url": url, "token": "old"}, unique_id="test-device")
+    # Loaded, as an entry whose token the bridge just refused while it ran; the integration may
+    # read the state to decide how the entry is reloaded with its new token.
+    data = {"url": url, "token": "old"}
+    entry = SimpleNamespace(data=data, unique_id="test-device", entry_id="e1", state=ConfigEntryState.LOADED)
     f = reauth_flow(coordinator.hass, monkeypatch, entry)
     assert (await f.async_step_reauth({}))["step_id"] == "reauth_confirm"
     result = await f.async_step_reauth_confirm({"code": "a" * 48})
@@ -140,7 +144,9 @@ async def test_reauth_accepts_a_new_token_for_the_same_device(coordinator, monke
 )
 async def test_reauth_errors(coordinator, monkeypatch, url, code, error):
     data = {"url": url or coordinator.entry.data["url"], "token": "old"}
-    entry = SimpleNamespace(data=dict(data), unique_id="test-device")
+    entry = SimpleNamespace(
+        data=dict(data), unique_id="test-device", entry_id="e1", state=ConfigEntryState.LOADED
+    )
     f = reauth_flow(coordinator.hass, monkeypatch, entry)
     assert (await f.async_step_reauth_confirm({"code": code}))["errors"]["base"] == error
     assert entry.data == data  # the stored token is untouched

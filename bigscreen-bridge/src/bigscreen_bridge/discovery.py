@@ -1,7 +1,8 @@
 """Announce the bridge on the local network through the system Avahi daemon.
 
-Only the address and a stable device identity are published; pairing still needs
-the private token. Nothing is announced while the bridge listens on loopback.
+Only the address, a stable device identity and the TLS port are published; pairing still
+needs the private token. Nothing announced here is proof of identity: clients pin the TLS
+certificate instead. Nothing is announced while the bridge listens on loopback.
 """
 
 import ipaddress
@@ -23,12 +24,14 @@ def is_loopback(host):
         return host == "localhost"
 
 
-def service_record(config, hostname):
+def service_record(config, hostname, tls_port=None):
     """Instance name and TXT entries; `None` when the bridge is not reachable from the network."""
     if is_loopback(config.get("host", "127.0.0.1")) or config.get("discovery", True) is False:
         return None
     name = str(config.get("name") or hostname)[:40]
     text = {"device_id": config["device_id"], "name": name, "protocol": "1"}
+    if tls_port is not None:
+        text["tls_port"] = str(tls_port)  # only while the TLS listener is up
     # Instance names must be unique on the link; the device ID keeps two TVs apart.
     return {
         "instance": f"{name} ({config['device_id'][:8]})",
@@ -37,9 +40,9 @@ def service_record(config, hostname):
     }
 
 
-async def advertise(system_bus, config, hostname, recorder=NULL):
+async def advertise(system_bus, config, hostname, recorder=NULL, tls_port=None):
     """Register the service; it disappears by itself when the bus connection closes."""
-    record = service_record(config, hostname)
+    record = service_record(config, hostname, tls_port)
     if record is None:
         recorder.discovery_result(None, SERVICE_TYPE)
         return None

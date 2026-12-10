@@ -30,4 +30,10 @@ def load_config(path):
     port = config.get("port", 8765)
     if type(port) is not int or not 1 <= port <= 65535:
         raise ValueError("Bridge port must be between 1 and 65535")
+    if config.get("tls", True) not in (True, False):
+        raise ValueError("Bridge tls must be true or false")
+    if "tls_port" in config:
+        tls_port = config["tls_port"]
+        if type(tls_port) is not int or not 1 <= tls_port <= 65535 or tls_port == port:
+            raise ValueError("Bridge tls_port must be between 1 and 65535 and differ from port")
     return config
