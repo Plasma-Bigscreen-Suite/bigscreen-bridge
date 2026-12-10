@@ -24,7 +24,7 @@ remote() { ssh -o BatchMode=yes "$HOST" "$@"; }
 install() {
     # Only the app, its fixtures and launcher entry; no tools, screenshots or macOS metadata.
     COPYFILE_DISABLE=1 tar --no-xattrs -C "$HERE" --exclude ./tools --exclude ./screenshots --exclude '._*' \
-        -cf - main.qml run.sh bigscreen-status.desktop components fixtures \
+        -cf - main.qml App.qml run.sh bigscreen-status.desktop components fixtures \
         | remote "rm -rf ~/$DEST && mkdir -p ~/$DEST ~/.local/share/applications && tar -C ~/$DEST -xf - \
             && sed \"s|@DIR@|\$HOME/$DEST|\" ~/$DEST/bigscreen-status.desktop > ~/$DESKTOP \
             && rm ~/$DEST/bigscreen-status.desktop \

@@ -6,6 +6,7 @@ import QtQuick
 import QtQuick.Layouts
 import QtQuick.Controls as QQC2
 import org.kde.kirigami as Kirigami
+import org.kde.bigscreen.ui as BigscreenUI
 
 Card {
     id: root
@@ -46,9 +47,12 @@ Card {
            + "target, last_result, channel, auto<br><b>Commands:</b> update_check, update_install "
            + "(even_if_playing) on org.bigscreen.Bridge.Control"
     activate: actions.length ? function() { root.run(root.actions[root.choice].id) } : null
+    // Back while asking answers "Cancel"; nearer the focus than the page's handler, so the
+    // screen stays open. Backspace, which the library leaves alone, does the same below.
+    BigscreenUI.BackHandler.enabled: confirming
+    BigscreenUI.BackHandler.onActivated: run("cancel")
     keyHandler: function(event) {
-        if (confirming && (event.key === Qt.Key_Escape || event.key === Qt.Key_Back
-                           || event.key === Qt.Key_Backspace)) {
+        if (confirming && event.key === Qt.Key_Backspace) {
             run("cancel")
             return true
         }

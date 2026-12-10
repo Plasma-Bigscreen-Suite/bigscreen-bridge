@@ -98,13 +98,29 @@ PYLINK
 status_root="$HOME/.local/share/bigscreen-status"
 rm -rf "$status_root"
 mkdir -p "$status_root" "$HOME/.local/share/applications"
-cp -R bigscreen-status/main.qml bigscreen-status/run.sh bigscreen-status/components \
+cp -R bigscreen-status/main.qml bigscreen-status/App.qml bigscreen-status/run.sh bigscreen-status/components \
     bigscreen-status/fixtures "$status_root/"
 sed "s|@DIR@|$status_root|" bigscreen-status/bigscreen-status.desktop \
     > "$HOME/.local/share/applications/bigscreen-status.desktop"
 if command -v update-desktop-database >/dev/null 2>&1; then
     update-desktop-database "$HOME/.local/share/applications"
 fi
+# The screen needs KDE Bigscreen UI (org.kde.bigscreen.ui); the bridge does not. Look where Qt and
+# the screen's run.sh look: Qt's own QML folder, QML_IMPORT_PATH, and the suite's private build.
+bigscreen_ui=
+qt_qml=$(qtpaths6 --query QT_INSTALL_QML 2>/dev/null || true)
+old_ifs=$IFS
+IFS=:
+for folder in $qt_qml ${QML_IMPORT_PATH:-} \
+              "${XDG_DATA_HOME:-$HOME/.local/share}"/bigscreen-suite/bigscreen-ui/lib*/*/qml \
+              "${XDG_DATA_HOME:-$HOME/.local/share}"/bigscreen-suite/bigscreen-ui/lib*/qml; do
+    [ -n "$folder" ] && [ -f "$folder/org/kde/bigscreen/ui/qmldir" ] && bigscreen_ui=$folder
+done
+IFS=$old_ifs
+[ -n "$bigscreen_ui" ] || {
+    echo "Warning: KDE Bigscreen UI (org.kde.bigscreen.ui) is not installed, so the Bridge Status" >&2
+    echo "screen will show only a message. The bridge itself keeps working. To see what to install," >&2
+    echo "run: bigscreen-suite doctor" >&2; }
 
 cp systemd/bigscreen-bridge.service systemd/bigscreen-bridge-update.service \
     systemd/bigscreen-bridge-update.timer "$units/"

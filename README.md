@@ -342,7 +342,8 @@ Home Assistant integration against the real bridge; it needs Python 3.14, `.[tes
 and the `ha-bigscreen-bridge` checkout next to this one (or `BIGSCREEN_INTEGRATION` pointing
 at another checkout). A bare `pytest` collects all three. The Bridge Status key test,
 `pytest bigscreen-status/tests/test_keys.py`, needs Docker and belongs to the integration
-level in CI.
+level in CI; it builds KDE Bigscreen UI, which the screen needs and the bridge does not, at the
+suite's pinned commit inside its container ([bigscreen-status/README.md](bigscreen-status/README.md#tests)).
 
 CI runs every level through the shared `python.yml`: job `ci` on Python 3.14 (unit,
 component, integration; `scripts/ci-install.sh` installs the lock and checks out the

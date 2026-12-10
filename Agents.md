@@ -180,3 +180,10 @@ released.
   pip-compile output with hashes, Gradle versions), never a bare `pip install <name>` or a `>=`
   range at install time. New releases arrive only through Dependabot, after its 7-day cooldown.
 - Reporting stays read-only: report jobs read and comment, they never change the repository.
+- `bigscreen-status/` (the Bridge Status screen) uses KDE Bigscreen UI
+  (`import org.kde.bigscreen.ui as BigscreenUI`) at the suite's pinned commit, never the Plasma
+  Bigscreen shell's private `org.kde.bigscreen`. `main.qml` stays free of the library and shows a
+  message page when `App.qml` or the cards cannot load. Back (Escape, Back, the mouse's Back
+  button) is the library's `BackHandler`; do not add Keys handlers for Escape or Back. Backspace
+  and OK stay the screen's own. The look is the screen's own: check pictures before and after a
+  change. The bridge itself never imports or checks for the library.

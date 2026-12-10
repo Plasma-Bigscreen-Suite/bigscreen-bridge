@@ -56,6 +56,45 @@ KeysCase {
         compare(spy.count, 0, "Back with sources open must not close the screen")
     }
 
+    function test_the_first_card_has_the_focus() {
+        compare(cards.currentIndex, 0)
+        verify(card().activeFocus, "the remote's keys must reach the first card")
+    }
+
+    function test_return_enter_and_select_each_act_once() {
+        for (const key of [Qt.Key_Return, Qt.Key_Enter, Qt.Key_Select]) {
+            verify(!card().expanded)
+            press(key)
+            verify(card().expanded, "opened by " + key)
+            press(key)
+            verify(!card().expanded, "closed by " + key)
+        }
+        press(Qt.Key_Space)
+        verify(!card().expanded, "Space is not OK here, as before")
+    }
+
+    function test_every_back_folds_open_sources_once() {
+        const spy = createTemporaryObject(spyComponent, win.contentItem, {target: win})
+        const backs = [() => press(Qt.Key_Escape), () => press(Qt.Key_Back), () => press(Qt.Key_Backspace),
+                       () => mouseClick(win.contentItem, 20, 20, Qt.BackButton)]
+        for (let i = 0; i < backs.length; i++) {
+            press(Qt.Key_Return)
+            verify(card().expanded)
+            backs[i]()
+            verify(!card().expanded, "Back " + i + " did not fold the sources")
+            compare(spy.count, 0, "Back " + i + " with sources open closed the screen")
+        }
+    }
+
+    function test_a_mouse_back_press_alone_does_nothing() {
+        // The library acts when the mouse's Back button is let go.
+        press(Qt.Key_Return)
+        mousePress(win.contentItem, 20, 20, Qt.BackButton)
+        verify(card().expanded)
+        mouseRelease(win.contentItem, 20, 20, Qt.BackButton)
+        verify(!card().expanded)
+    }
+
     function test_behind_another_app_it_stops_reading_and_reads_on_return() {
         // The offscreen platform cannot put the application behind another one, so this
         // checks the two halves: the pause follows the window's foreground state, and a
