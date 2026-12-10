@@ -182,6 +182,43 @@ def test_an_unreadable_clients_file_leaves_only_the_configured_token(tmp_path, c
     assert "Paired clients file is unreadable" in caplog.text
 
 
+# Valid JSON in the wrong shape: a hand edit, or a file from another version.
+MALFORMED = {
+    "null": '{"clients": null}',
+    "number": '{"clients": 5}',
+    "non-hex hash": '{"clients": [{"id": "x", "name": "x", "hash": "' + "é" * 64 + '"}]}',
+}
+
+
+@pytest.mark.parametrize("content", MALFORMED.values(), ids=MALFORMED.keys())
+def test_a_malformed_clients_file_leaves_only_the_configured_token(tmp_path, content):
+    (tmp_path / "clients.json").write_text(content)
+    pairing = Pairing(tmp_path / "clients.json")
+    assert pairing.clients == [] and not pairing.accepts("x" * 43)
+    assert pairing.public()["reason"] == "unpaired"
+
+
+@pytest.mark.parametrize("content", MALFORMED.values(), ids=MALFORMED.keys())
+async def test_a_clients_file_turning_malformed_rejects_paired_tokens(bridge, pairing, tmp_path, content):
+    b, http = bridge
+    b.pairing = pairing
+    token = pairing.redeem(pairing.public()["code"], "Home Assistant")
+    async with (
+        http.ws_connect("/ws", headers={"Authorization": "Bearer " + token}) as paired,
+        http.ws_connect("/ws", headers=AUTH) as configured,
+    ):
+        assert (await paired.receive_json())["type"] == "state"
+        assert (await configured.receive_json())["type"] == "state"
+        (tmp_path / "clients.json").write_text(content)
+        await b.notify()  # state still reaches the configured-token client
+        assert (await configured.receive_json())["type"] == "state"
+        frame = await paired.receive(timeout=2)
+        assert frame.type == aiohttp.WSMsgType.CLOSE and frame.data == 1008
+    with pytest.raises(aiohttp.WSServerHandshakeError) as refused:
+        await http.ws_connect("/ws", headers={"Authorization": "Bearer " + token})
+    assert refused.value.status == 401
+
+
 async def test_issuing_a_new_code_replaces_the_pending_expiry(pairing):
     pairing._issue("requested")
     first = pairing.timer
