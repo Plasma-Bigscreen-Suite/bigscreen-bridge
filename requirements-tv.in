@@ -1,0 +1,9 @@
+# What scripts/install-tv.sh installs on the TV (Python 3.12): the bridge's runtime dependencies
+# with the mqtt extra, and the build backend that installs the bridge itself without fetching
+# anything. Keep in step with pyproject.toml (tests/unit/test_runtime_lock.py checks it).
+# Locked with hashes, at the versions CI tests from requirements-test.txt, in requirements-tv.txt;
+# see the README.
+aiohttp>=3.11,<4
+dbus-next==0.2.3
+aiomqtt>=2.3,<3
+setuptools>=68

@@ -54,7 +54,11 @@ jobs:
       # The TV's Python. Lint and dependency review run once, in `ci`.
       name: py312
       python-version: "3.12"
-      install: pip install -r requirements-test.txt && pip install --no-deps -e .
+      # The TV's runtime lock first, as scripts/install-tv.sh installs it (pip fails if it misses
+      # an indirect dependency); tests/unit/test_runtime_lock.py checks it pins what this lock does.
+      install: >-
+        pip install --require-hashes --only-binary :all: -r requirements-tv.txt
+        && pip install -r requirements-test.txt && pip install --no-deps -e .
       source: bigscreen-bridge/src/bigscreen_bridge
       unit: tests/unit
       component: tests/component
