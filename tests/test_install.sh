@@ -10,12 +10,13 @@ export HOME="$work/home" LOG="$work/calls.log"
 mkdir -p "$HOME" "$work/bin"
 : > "$LOG"
 
-# Stubs on PATH. python3 only fakes `-m venv`; everything else is the real one.
+# Stubs on PATH. python3 only fakes `-m venv` (unless REAL_VENV is set); everything else is the
+# real one. The fake pip logs its arguments and directory, and fails when they contain $FAIL_PIP.
 cat > "$work/bin/python3" <<EOF
 #!/bin/sh
-if [ "\$1" = -m ] && [ "\$2" = venv ]; then
+if [ -z "\$REAL_VENV" ] && [ "\$1" = -m ] && [ "\$2" = venv ]; then
     mkdir -p "\$3/bin"
-    printf '#!/bin/sh\necho "pip \$*" >> "$LOG"\n[ -z "\$FAIL_PIP" ] || exit 1\n' > "\$3/bin/pip"
+    printf '#!/bin/sh\necho "pip \$* [\$(pwd)]" >> "$LOG"\ncase "\$*" in *"\$FAIL_PIP"*) [ -z "\$FAIL_PIP" ] || exit 1 ;; esac\n' > "\$3/bin/pip"
     printf '#!/bin/sh\nPYTHONPATH="$repo/bigscreen-bridge/src" exec "$real_python" "\$@"\n' > "\$3/bin/python"
     chmod +x "\$3/bin/pip" "\$3/bin/python"
     exit 0
@@ -59,6 +60,12 @@ grep -q "$HOME/.local/share/bigscreen-status" "$desktop" || fail "status launche
 [ -f "$HOME/.config/systemd/user/bigscreen-bridge-update.timer" ] || fail "timer not installed"
 grep -q "enable --now bigscreen-bridge-update.timer" "$LOG" || fail "timer not enabled"
 grep -q "restart bigscreen-bridge.service" "$LOG" || fail "bridge not restarted"
+# Only the hashed runtime lock, then the bridge itself without dependencies or an index.
+grep -Fqx "pip install --quiet --require-hashes --only-binary :all: -r requirements-tv.txt [$repo]" "$LOG" \
+    || fail "the runtime lock was not installed with hashes: $(grep '^pip ' "$LOG")"
+grep -Fqx "pip install --quiet --no-deps --no-index --no-build-isolation . [$repo]" "$LOG" \
+    || fail "the bridge was not installed on its own: $(grep '^pip ' "$LOG")"
+[ "$(grep -c '^pip ' "$LOG")" = 2 ] || fail "pip ran other installs: $(grep '^pip ' "$LOG")"
 [ "$(readlink "$HOME/.local/bin/bigscreen-bridge")" = "$share/venv/bin/bigscreen-bridge" ] \
     || fail "bigscreen-bridge is not linked into ~/.local/bin through the venv link"
 
@@ -89,10 +96,54 @@ sh scripts/install-tv.sh > "$work/out.log" 2>&1 || { cat "$work/out.log"; fail "
 grep -q "is not a link; left as it is" "$work/out.log" || fail "no message about the foreign command"
 rm "$HOME/.local/bin/bigscreen-bridge"
 
-# A re-run whose pip fails leaves the working venv linked and in place.
+# A re-run whose pip fails, on the lock or on the bridge, leaves the working venv linked and in place.
 before=$(linked)
-if FAIL_PIP=1 sh scripts/install-tv.sh > "$work/out.log" 2>&1; then fail "a failed pip was not reported"; fi
-if [ "$(linked)" != "$before" ] || [ ! -d "$before" ]; then fail "a failed pip broke the linked venv"; fi
+venv_count() { find "$share/venvs" -mindepth 1 -maxdepth 1 | wc -l | tr -d ' '; }
+for step in requirements-tv.txt --no-index; do
+    if FAIL_PIP=$step sh scripts/install-tv.sh > "$work/out.log" 2>&1; then fail "a failed pip ($step) was not reported"; fi
+    if [ "$(linked)" != "$before" ] || [ ! -d "$before" ]; then fail "a failed pip ($step) broke the linked venv"; fi
+    [ "$(venv_count)" = 2 ] || fail "a failed pip ($step) left a venv behind"
+done
+
+# A real venv and pip, offline: a lock whose hash does not match the download installs nothing
+# and the working venv stays linked. The same lock with the right hash gets past pip's hash
+# check (and then stops at the bridge, whose locked setuptools is not offered offline).
+wheels="$work/wheels"
+tampered="$work/tampered"
+mkdir -p "$wheels" "$tampered"
+"$real_python" - "$wheels/tinydep-1.0-py3-none-any.whl" <<'WHEEL'
+import base64, hashlib, sys, zipfile
+info = "tinydep-1.0.dist-info"
+files = {
+    "tinydep.py": b"VALUE = 1\n",
+    f"{info}/METADATA": b"Metadata-Version: 2.1\nName: tinydep\nVersion: 1.0\n",
+    f"{info}/WHEEL": b"Wheel-Version: 1.0\nGenerator: test\nRoot-Is-Purelib: true\nTag: py3-none-any\n",
+}
+digest = lambda data: base64.urlsafe_b64encode(hashlib.sha256(data).digest()).rstrip(b"=").decode()
+record = "".join(f"{name},sha256={digest(data)},{len(data)}\n" for name, data in files.items())
+with zipfile.ZipFile(sys.argv[1], "w") as wheel:
+    for name, data in files.items():
+        wheel.writestr(name, data)
+    wheel.writestr(f"{info}/RECORD", record + f"{info}/RECORD,,\n")
+WHEEL
+good=$(sha256sum "$wheels/tinydep-1.0-py3-none-any.whl" 2>/dev/null || shasum -a 256 "$wheels/tinydep-1.0-py3-none-any.whl")
+good=${good%% *}
+tar -cf - --exclude ./.git --exclude ./.venv --exclude ./.superpowers . | tar -xf - -C "$tampered"
+for hash in 0000000000000000000000000000000000000000000000000000000000000000 "$good"; do
+    printf 'tinydep==1.0 \\\n    --hash=sha256:%s\n' "$hash" > "$tampered/requirements-tv.txt"
+    if REAL_VENV=1 PIP_NO_INDEX=1 PIP_FIND_LINKS="$wheels" PIP_NO_CACHE_DIR=1 PIP_DISABLE_PIP_VERSION_CHECK=1 \
+        sh "$tampered/scripts/install-tv.sh" > "$work/out.log" 2>&1; then
+        fail "an offline install with hash $hash succeeded"
+    fi
+    grep -q "the bridge still runs the previous version" "$work/out.log" || { cat "$work/out.log"; fail "no rollback message"; }
+    if [ "$(linked)" != "$before" ] || [ ! -d "$before" ]; then fail "a refused install broke the linked venv"; fi
+    [ "$(venv_count)" = 2 ] || fail "a refused install left a venv behind"
+    if [ "$hash" = "$good" ]; then
+        ! grep -q "DO NOT MATCH THE HASHES" "$work/out.log" || { cat "$work/out.log"; fail "the right hash was refused"; }
+    else
+        grep -q "DO NOT MATCH THE HASHES" "$work/out.log" || { cat "$work/out.log"; fail "a wrong hash was not refused"; }
+    fi
+done
 "$real_python" -c "import json,sys; u=json.load(open(sys.argv[1]))['update']; assert u == {'channel': 'prerelease', 'auto': False}, u" "$config" \
     || fail "a plain re-run changed the update settings"
 
@@ -116,6 +167,8 @@ cat > "$fake/latest" <<EOF
 EOF
 BIGSCREEN_RELEASES_API="file://$fake" sh install.sh > "$work/out.log" 2>&1 || { cat "$work/out.log"; fail "install.sh exited non-zero"; }
 case "$(linked)" in "$share/venvs/9.9.9-"*) ;; *) fail "install.sh did not install 9.9.9" ;; esac
+grep -Fq -- "--require-hashes --only-binary :all: -r requirements-tv.txt [$share/releases/9.9.9]" "$LOG" \
+    || fail "the release was not installed from its own lock: $(grep '^pip ' "$LOG")"
 [ -f "$share/releases/9.9.9/scripts/install-tv.sh" ] || fail "release not unpacked"
 "$real_python" -c "import json,sys; c=json.load(open(sys.argv[1])); assert c['token'] == 'kept-token' and c['update']['channel'] == 'prerelease', c" "$config" \
     || fail "install.sh changed the config"

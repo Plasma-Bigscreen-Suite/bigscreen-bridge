@@ -18,7 +18,7 @@ chmod 700 "$config_root"
 
 # A new venv for every install, under venvs/; `venv` points at the current one, so
 # rolling back is a relink. The link moves only after pip has succeeded, so a failed
-# install leaves the working venv in use. Scripts in a venv hold its absolute path,
+# install (a download whose hash is not in the lock included) leaves the working venv in use. Scripts in a venv hold its absolute path,
 # so a venv is never renamed once built.
 if [ -d "$install_root/venv" ] && [ ! -L "$install_root/venv" ]; then
     rm -rf "$venvs/previous"
@@ -28,7 +28,12 @@ previous=$(readlink "$install_root/venv" 2>/dev/null || true)
 [ -n "$previous" ] || previous="$venvs/previous"
 target="$venvs/$version-$(date +%Y%m%d%H%M%S)-$$"
 python3 -m venv "$target"
-if ! "$target/bin/pip" install --quiet ".[mqtt]"; then
+# Exactly the versions CI tested, from requirements-tv.txt: pip refuses any file whose hash is
+# not in the lock and any dependency the lock does not pin, and installs wheels only. The bridge
+# itself then goes in without dependencies, without an index and built by the locked setuptools,
+# so nothing else is fetched.
+if ! "$target/bin/pip" install --quiet --require-hashes --only-binary :all: -r requirements-tv.txt \
+    || ! "$target/bin/pip" install --quiet --no-deps --no-index --no-build-isolation .; then
     rm -rf "$target"
     echo "pip install failed; the bridge still runs the previous version" >&2
     exit 1

@@ -151,6 +151,20 @@ uv pip compile --python-version 3.14.2 --python-platform x86_64-manylinux_2_28 -
   --strip-extras -o requirements-test-ha.txt requirements-test-ha.in
 ```
 
+The TV installs only `requirements-tv.txt`: the bridge's runtime dependencies (with MQTT)
+and setuptools, at the versions `requirements-test.txt` pins, with their hashes.
+`scripts/install-tv.sh` installs it with `--require-hashes`, then the bridge with `--no-deps`,
+so a fresh install and every automatic update get exactly what CI tested; a download whose
+hash is not in the lock fails the install and the previous venv stays in use. The lock ships
+inside the release archive. `tests/unit/test_runtime_lock.py` fails when it no longer matches
+`pyproject.toml` or `requirements-test.txt`; Dependabot does not regenerate it, so after any
+change to those (or to `requirements-tv.in`) run, after the commands above:
+
+```sh
+uv pip compile --python-version 3.12 --python-platform x86_64-manylinux_2_28 --generate-hashes \
+  --strip-extras -c requirements-test.txt -o requirements-tv.txt requirements-tv.in
+```
+
 ### Pairing
 
 Open **Bridge Status** from the Bigscreen launcher (the installer adds it). Until a client has paired, its Pairing card
@@ -263,7 +277,8 @@ catalogue to read, so only typed video, playlist and search links work there.
 
 ### Optional MQTT transport
 
-Install with `pip install ".[mqtt]"` (the TV installer does) and add to
+The TV installer installs it (aiomqtt is in `requirements-tv.txt`); elsewhere install with
+`pip install ".[mqtt]"`. Then add to
 `~/.config/bigscreen-bridge/config.json`:
 
 ```json
