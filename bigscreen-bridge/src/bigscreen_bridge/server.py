@@ -1090,10 +1090,9 @@ async def serve(config_path, diagnostics=None):
         hook_poll = asyncio.create_task(observe())
         runner = web.AppRunner(application(bridge))
         await runner.setup()
-        site = web.TCPSite(runner, config.get("host", "127.0.0.1"), config.get("port", 8765))
-        await site.start()
-        # The same application again over TLS, beside plaintext for older clients. Without it
-        # (turned off, no certificate, port taken) the bridge still serves plaintext.
+        # The same application over TLS, beside plaintext for older clients. Without it (turned
+        # off, no certificate, port taken) the bridge still serves plaintext. TLS starts first, so
+        # nothing answers on plaintext before /health and the snapshot can say where TLS is.
         secure = tls_port(config)
         if secure is not None and (found := await tls_identity(Path(config_path).parent)):
             try:
@@ -1105,6 +1104,8 @@ async def serve(config_path, diagnostics=None):
             else:
                 bridge.tls = {"port": secure, "fingerprint": found.fingerprint}
                 LOG.info("Serving TLS on port %d", secure)
+        site = web.TCPSite(runner, config.get("host", "127.0.0.1"), config.get("port", 8765))
+        await site.start()
         await advertise(
             system_bus,
             config,
