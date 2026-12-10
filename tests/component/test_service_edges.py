@@ -601,7 +601,7 @@ class LifecycleKWin:
 
 
 @pytest.fixture
-def lifecycle(monkeypatch, tmp_path, unused_tcp_port):
+def lifecycle(monkeypatch, tmp_path, unused_tcp_port_factory):
     made = SimpleNamespace(kwin=None, system=LifecycleBus(), lights=None)
 
     def kwin(monitor):
@@ -616,8 +616,8 @@ def lifecycle(monkeypatch, tmp_path, unused_tcp_port):
     async def process(*argv):
         return "io.github.shreyasajj.Couchside\n"
 
-    async def no_advertising(*args):
-        pass
+    async def no_advertising(*args, **kwargs):
+        made.advertised = kwargs
 
     monkeypatch.setattr(server, "KWin", kwin)
     monkeypatch.setattr(server, "MessageBus", lambda bus_type=None: made.system)
@@ -638,6 +638,7 @@ def lifecycle(monkeypatch, tmp_path, unused_tcp_port):
         server, "SendspinMonitor", lambda: SendspinMonitor(root=tmp_path / "sendspin", proc=tmp_path / "proc")
     )
     config = tmp_path / "config.json"
+    unused_tcp_port, tls_port = unused_tcp_port_factory(), unused_tcp_port_factory()  # never the same
     config.write_text(
         json.dumps(
             {
@@ -645,6 +646,7 @@ def lifecycle(monkeypatch, tmp_path, unused_tcp_port):
                 "device_id": "test-device",
                 "host": "127.0.0.1",
                 "port": unused_tcp_port,
+                "tls_port": tls_port,
                 "monitor_path": str(tmp_path / "monitor.js"),
                 # Nothing listens on the discard port: never the machine's own LedFx or HyperHDR.
                 "ledfx_url": "http://127.0.0.1:9",
@@ -654,7 +656,7 @@ def lifecycle(monkeypatch, tmp_path, unused_tcp_port):
         )
     )
     os.chmod(config, 0o600)
-    made.config, made.port = config, unused_tcp_port
+    made.config, made.port, made.tls_port = config, unused_tcp_port, tls_port
     return made
 
 
@@ -673,7 +675,7 @@ async def until_healthy(port):
 
 async def test_serve_answers_then_stops_cleanly_on_sigterm(lifecycle):
     task = asyncio.create_task(server.serve(lifecycle.config))
-    assert await until_healthy(lifecycle.port) == {"ok": True, "protocol": 1}
+    assert await until_healthy(lifecycle.port) == {"ok": True, "protocol": 1, "tls_port": lifecycle.tls_port}
     assert {"org.bigscreen.Bridge.Status", "org.bigscreen.Bridge.Pairing"} <= set(lifecycle.kwin.bus.exported)
     os.kill(os.getpid(), signal.SIGTERM)
     await asyncio.wait_for(task, 5)

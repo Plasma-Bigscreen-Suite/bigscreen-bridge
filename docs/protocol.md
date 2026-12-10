@@ -2,8 +2,9 @@
 
 Authenticated local WebSocket at `/ws`, default port 8765. Clients send an HTTP
 `Authorization: Bearer <token>` header; tokens are never accepted in query strings.
-No browser Origin is permitted. Use only on a trusted LAN or behind TLS/VPN.
-`/health` exposes only service health, without identities or windows.
+No browser Origin is permitted. The same API is served with a pinned certificate on
+the TLS port (see Pinned TLS); the plaintext port is for older clients.
+`/health` exposes only service health and the TLS port, without identities or windows.
 
 On connect the bridge sends `{ "type": "state", "protocol": 1, "device_id": "...",
 "name": "...", "active_app": null, "apps": [...] }`. The device UUID is persisted
@@ -46,7 +47,34 @@ requests on `command` answered on `response`. Existing Stremio messages remain
 unchanged. No MQTT Discovery media player is introduced.
 
 Discovery: `_bigscreen-bridge._tcp` via Avahi with TXT `device_id`, `name`,
-`protocol=1`. The token is never announced.
+`protocol=1`, and `tls_port` while the TLS listener is up (see Pinned TLS). The token
+is never announced, and nothing announced is proof of identity.
+
+## Pinned TLS
+
+The same routes (`/health`, `/pair`, `/ws`) are also served over TLS on `tls_port`
+(config.json; default `port + 1`, so 8766; `"tls": false` turns it off). The plaintext
+port stays for older clients. The certificate is self-signed, made by the bridge with
+`openssl` at start-up and kept beside the config (`tls.crt`, and `tls.key` with mode
+0600), so updates keep it. A missing or unusable pair is replaced at start-up (a journal
+warning); clients pinned to the old one then refuse the bridge until they pair again.
+Without `openssl`, when making a certificate fails, or when the port is taken, the
+bridge serves plaintext only and advertises no TLS.
+
+Clients identify the bridge by the certificate's fingerprint: SHA-256 over its DER
+encoding, 64 lowercase hex characters. They check no names, dates or authorities, and
+send nothing (no token, no pairing code) on a connection whose certificate does not
+match. While TLS is up the bridge says where to find it:
+
+- `/health` adds `"tls_port": 8766`;
+- the state snapshot adds `"tls": {"port": 8766, "fingerprint": "<64 hex>"}`;
+- the `/pair` reply adds the same `tls` object.
+
+A new client pairs over TLS and pins the certificate it was offered; an existing client
+learns the fingerprint from the snapshot over its stored plaintext address, connects
+over TLS pinned to it, and from then on never uses plaintext for that bridge. The full
+client procedure, including what happens after a certificate change or a bridge
+downgrade, is in the umbrella repository's `docs/contracts.md` (section 12).
 
 `browse` with `app` lists that app's library: `{"id","command":"browse","app",
 "path"?, "offset"?, "limit"?}` (`limit` 1-50, `path` a section name matching

@@ -61,6 +61,8 @@ from .status import PATH as STATUS_PATH
 from .status import PairingInterface, StatusInterface, StatusSignal
 from .stremio import StremioHook, validate_seek
 from .stremio import validate_content as validate_stremio
+from .tls import identity as tls_identity
+from .tls import tls_port
 from .update import is_playing
 from .update_control import COMMANDS as UPDATE_COMMANDS
 from .update_control import Updates
@@ -217,6 +219,7 @@ class Bridge:
         self.updates = None  # manual updates (update_control.Updates); set by serve()
         self.local_cache = OrderedDict()  # request ids of org.bigscreen.Bridge.Control
         self.background = set()
+        self.tls = None  # {"port", "fingerprint"} while the TLS listener is up; set by serve()
 
     def hook(self, app_id, enabled=True):
         hook = getattr(self, app_id, None) if app_id in ADAPTERS else None
@@ -306,6 +309,8 @@ class Bridge:
         snapshot["now_playing"] = choose_now_playing(snapshot)
         if self.updates is not None:
             snapshot["update"] = self.updates.state()
+        if self.tls:
+            snapshot["tls"] = dict(self.tls)
         return copy.deepcopy(snapshot)
 
     def _held_focus(self):
@@ -900,14 +905,15 @@ class Bridge:
                 {"ok": False, "error": {"code": exc.code, "message": str(exc)}},
                 status=status.get(exc.code, 404),
             )
-        return web.json_response(
-            {
-                "ok": True,
-                "token": token,
-                "device_id": self.config["device_id"],
-                "name": self.config.get("name", socket.gethostname()),
-            }
-        )
+        reply = {
+            "ok": True,
+            "token": token,
+            "device_id": self.config["device_id"],
+            "name": self.config.get("name", socket.gethostname()),
+        }
+        if self.tls:
+            reply["tls"] = dict(self.tls)  # the certificate a client pins from now on
+        return web.json_response(reply)
 
     async def websocket(self, request):
         authorization = request.headers.get("Authorization", "")
@@ -944,7 +950,10 @@ def application(bridge):
     app.router.add_post("/pair", bridge.pair)
 
     async def health(request):
-        return web.json_response({"ok": bridge.wm.ready.is_set(), "protocol": 1})
+        reply = {"ok": bridge.wm.ready.is_set(), "protocol": 1}
+        if bridge.tls:
+            reply["tls_port"] = bridge.tls["port"]
+        return web.json_response(reply)
 
     app.router.add_get("/health", health)
     return app
@@ -1082,7 +1091,26 @@ async def serve(config_path, diagnostics=None):
         await runner.setup()
         site = web.TCPSite(runner, config.get("host", "127.0.0.1"), config.get("port", 8765))
         await site.start()
-        await advertise(system_bus, config, socket.gethostname(), bridge.diagnostics)
+        # The same application again over TLS, beside plaintext for older clients. Without it
+        # (turned off, no certificate, port taken) the bridge still serves plaintext.
+        secure = tls_port(config)
+        if secure is not None and (found := await tls_identity(Path(config_path).parent)):
+            try:
+                await web.TCPSite(
+                    runner, config.get("host", "127.0.0.1"), secure, ssl_context=found.context
+                ).start()
+            except OSError as exc:
+                LOG.warning("TLS port %d is unavailable, serving plaintext only: %s", secure, exc.strerror)
+            else:
+                bridge.tls = {"port": secure, "fingerprint": found.fingerprint}
+                LOG.info("Serving TLS on port %d", secure)
+        await advertise(
+            system_bus,
+            config,
+            socket.gethostname(),
+            bridge.diagnostics,
+            tls_port=bridge.tls["port"] if bridge.tls else None,
+        )
         if mqtt_options:
             mqtt_link = asyncio.create_task(MqttLink(bridge, mqtt_options).run())
         lost = asyncio.create_task(wm.lost.wait())
