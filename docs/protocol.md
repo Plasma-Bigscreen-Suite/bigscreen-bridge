@@ -401,10 +401,15 @@ shown on the TV for a new bearer token for that client:
 and case in the code are ignored. Errors are `{"ok": false, "error": {"code",
 "message"}}` with HTTP 400 `invalid_request` (also for any browser `Origin`), 403
 `invalid_code` (wrong, used or expired), 409 `too_many_clients` (32), 429
-`rate_limited` (more than 20 attempts a minute), or 404 when pairing is not enabled.
+`rate_limited` (more than 20 attempts a minute from one source address, or more than
+600 a minute from all sources together), or 404 when pairing is not enabled.
 
 - Codes are 8 characters from `23456789ABCDEFGHJKMNPQRSTVWXYZ`, last 5 minutes, work
-  once, and are withdrawn after 5 wrong attempts.
+  once, and are withdrawn after 200 wrong guesses from any source. Only a well-formed
+  code counts as a guess; anything else is answered `invalid_code` without counting.
+  The per-source limit uses the TCP peer address (IPv4-mapped IPv6 counts as IPv4;
+  never a forwarded-for header), so clients behind one address, such as one proxy,
+  share it.
 - While no client has paired, a code is always available (`reason: "unpaired"`);
   afterwards only on request (`reason: "requested"`).
 - Each client gets its own token; only its SHA-256 hash is stored, in

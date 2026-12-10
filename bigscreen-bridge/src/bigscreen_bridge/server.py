@@ -894,7 +894,8 @@ class Bridge:
                 raise BridgeError("invalid_request", "Expected a JSON object") from exc
             if not isinstance(body, dict) or body.keys() - {"code", "name"}:
                 raise BridgeError("invalid_request", "Expected code and name only")
-            token = self.pairing.redeem(body.get("code"), body.get("name"))
+            # The peer address itself: a forwarded-for header is not trusted, anyone can set it.
+            token = self.pairing.redeem(body.get("code"), body.get("name"), request.remote)
         except BridgeError as exc:
             return web.json_response(
                 {"ok": False, "error": {"code": exc.code, "message": str(exc)}},
