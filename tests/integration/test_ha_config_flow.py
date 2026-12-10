@@ -6,6 +6,7 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 from custom_components.bigscreen_bridge.config_flow import ConfigFlow
+from homeassistant.config_entries import ConfigEntryState
 
 DEAD = "http://127.0.0.1:9"  # nothing listens on the discard port
 
@@ -19,7 +20,27 @@ def flow(hass):
     f.async_abort = Mock(side_effect=lambda **kwargs: {"type": "abort", **kwargs})
     f.async_create_entry = Mock(side_effect=lambda **kwargs: {"type": "create_entry", **kwargs})
     f.async_show_form = Mock(side_effect=lambda **kwargs: {"type": "form", **kwargs})
-    f.async_update_reload_and_abort = Mock(side_effect=lambda entry, **kwargs: {"type": "abort", **kwargs})
+    return f
+
+
+def reauth_flow(hass, monkeypatch, entry):
+    """A flow whose reauth entry is `entry`. Both ways the integration may store a new token
+    (Home Assistant's update-reload-and-abort helper, or updating the entry and aborting) change
+    `entry.data` here, so a test checks what happened to the entry, not which helper did it."""
+    f = flow(hass)
+    f._get_reauth_entry = Mock(return_value=entry)
+
+    def update_entry(target, data=None, **kwargs):
+        target.data = data
+        return True
+
+    def update_reload_and_abort(target, data_updates=None, reason="reauth_successful", **kwargs):
+        update_entry(target, {**target.data, **(data_updates or {})})
+        return {"type": "abort", "reason": reason}
+
+    entries = Mock(async_update_entry=Mock(side_effect=update_entry))
+    monkeypatch.setattr(hass, "config_entries", entries, raising=False)
+    f.async_update_reload_and_abort = Mock(side_effect=update_reload_and_abort)
     return f
 
 
@@ -105,20 +126,27 @@ async def test_user_step_rate_limited_pairing(coordinator, bridge, tmp_path):
     assert errors[0] == "invalid_auth" and errors[-1] == "too_many_attempts"
 
 
-async def test_reauth_accepts_a_new_token_for_the_same_device(coordinator):
-    f = flow(coordinator.hass)
-    f._get_reauth_entry = Mock(return_value=coordinator.entry)
+async def test_reauth_accepts_a_new_token_for_the_same_device(coordinator, monkeypatch):
+    url = coordinator.entry.data["url"]
+    # Loaded, as an entry whose token the bridge just refused while it ran; the integration may
+    # read the state to decide how the entry is reloaded with its new token.
+    data = {"url": url, "token": "old"}
+    entry = SimpleNamespace(data=data, unique_id="test-device", entry_id="e1", state=ConfigEntryState.LOADED)
+    f = reauth_flow(coordinator.hass, monkeypatch, entry)
     assert (await f.async_step_reauth({}))["step_id"] == "reauth_confirm"
     result = await f.async_step_reauth_confirm({"code": "a" * 48})
-    assert result == {"type": "abort", "data_updates": {"token": "a" * 48}}
+    assert result == {"type": "abort", "reason": "reauth_successful"}
+    assert entry.data == {"url": url, "token": "a" * 48}
 
 
 @pytest.mark.parametrize(
     "url,code,error", [(None, "b" * 48, "invalid_auth"), (DEAD, "a" * 48, "cannot_connect")]
 )
-async def test_reauth_errors(coordinator, url, code, error):
-    f = flow(coordinator.hass)
-    entry = SimpleNamespace(data={"url": url or coordinator.entry.data["url"]}, unique_id="test-device")
-    f._get_reauth_entry = Mock(return_value=entry)
+async def test_reauth_errors(coordinator, monkeypatch, url, code, error):
+    data = {"url": url or coordinator.entry.data["url"], "token": "old"}
+    entry = SimpleNamespace(
+        data=dict(data), unique_id="test-device", entry_id="e1", state=ConfigEntryState.LOADED
+    )
+    f = reauth_flow(coordinator.hass, monkeypatch, entry)
     assert (await f.async_step_reauth_confirm({"code": code}))["errors"]["base"] == error
-    f.async_update_reload_and_abort.assert_not_called()
+    assert entry.data == data  # the stored token is untouched

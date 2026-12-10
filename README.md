@@ -180,8 +180,12 @@ The config file's `token` keeps working.
 ```
 
 The installer binds port 8765 to LAN interfaces; restrict it to your trusted LAN.
-Bearer tokens traverse HTTP in cleartext: use TLS via a reverse proxy, a VPN, or SSH
-tunneling on untrusted networks. Change `host` to `127.0.0.1` if using a local proxy.
+The bridge also serves TLS on port 8766 with its own certificate (`tls.crt` and
+`tls.key` in `~/.config/bigscreen-bridge/`), which Home Assistant pins by fingerprint
+once its integration supports it; port 8765 stays plaintext for older integrations,
+so bearer tokens from those still cross the LAN in clear. Deleting the certificate
+files makes the bridge create new ones, and a pinned Home Assistant then asks to pair
+again. Change `host` to `127.0.0.1` if using a local proxy.
 Browser-origin connections are rejected. Never put the token in a URL or automation.
 After changing config: `systemctl --user restart bigscreen-bridge`.
 
