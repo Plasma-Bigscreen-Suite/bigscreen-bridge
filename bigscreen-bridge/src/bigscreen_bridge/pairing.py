@@ -36,6 +36,7 @@ MAX_FAILURES = 5
 ATTEMPTS_PER_MINUTE = 20
 MAX_CLIENTS = 32
 NAME = re.compile(r"[^\x00-\x1f\x7f]{1,64}")
+HASH = re.compile(r"[0-9a-f]{64}")
 
 
 def normalize(code):
@@ -83,11 +84,12 @@ class Pairing:
         try:
             data = json.loads(self.path.read_text())
             clients = data.get("clients", []) if isinstance(data, dict) else []
-            return [
-                c
-                for c in clients
-                if isinstance(c, dict) and isinstance(c.get("hash"), str) and len(c["hash"]) == 64
-            ][:MAX_CLIENTS]
+            if not isinstance(clients, list):
+                raise ValueError("clients is not a list")
+            # Only what `digest` writes: hmac.compare_digest raises on non-ASCII text.
+            return [c for c in clients if isinstance(c, dict) and HASH.fullmatch(str(c.get("hash")))][
+                :MAX_CLIENTS
+            ]
         except FileNotFoundError:
             return []
         except (OSError, ValueError):
