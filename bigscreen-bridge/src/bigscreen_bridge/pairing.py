@@ -5,22 +5,34 @@ session bus). A client sends it to `POST /pair` and receives its own bearer toke
 Only a SHA-256 hash of each token is stored, in a user-private `clients.json` next
 to the config. The config's original `token` keeps working.
 
-A code lives 5 minutes and allows 5 wrong attempts. While no client has paired, a
-code is kept available all the time; afterwards one is made only on request
+A code lives 5 minutes and is withdrawn after 200 wrong guesses. While no client has
+paired, a code is kept available all the time; afterwards one is made only on request
 (`StartPairing()` on the session bus). Redeeming a code ends it at once. Codes and
 tokens never reach logs, diagnostics, WebSocket replies other than `/pair`, or MQTT.
+
+Limits, so that no single device on the LAN can keep the owner from pairing:
+- each source address may try 20 times a minute; requests refused by that limit do not
+  count anywhere else, so one noisy device cannot use up another device's attempts;
+- all sources together may try 600 times a minute, which also bounds a guesser that
+  spreads itself over many addresses;
+- only a well-formed code (8 characters from the alphabet) counts as a wrong guess
+  towards withdrawing the current code. With 30**8 (about 6.6e11) possible codes, 200
+  guesses give at most a 3.1e-10 chance against one code. A single source at its limit
+  makes at most 100 guesses in a code's 5 minutes, so withdrawing a code takes at least
+  two sources working at full rate.
 """
 
 import asyncio
 import hashlib
 import hmac
+import ipaddress
 import json
 import logging
 import os
 import re
 import secrets
 import time
-from collections import deque
+from collections import OrderedDict, deque
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -32,8 +44,10 @@ LOG = logging.getLogger(__name__)
 ALPHABET = "23456789ABCDEFGHJKMNPQRSTVWXYZ"  # no 0/O, 1/I/L or U: readable from a sofa
 CODE_LENGTH = 8
 LIFETIME = 300
-MAX_FAILURES = 5
-ATTEMPTS_PER_MINUTE = 20
+MAX_FAILURES = 200  # well-formed wrong guesses against one code
+ATTEMPTS_PER_MINUTE = 20  # per source address
+GLOBAL_ATTEMPTS_PER_MINUTE = 600  # all sources together
+MAX_SOURCES = 256  # source addresses remembered for the per-source limit
 MAX_CLIENTS = 32
 NAME = re.compile(r"[^\x00-\x1f\x7f]{1,64}")
 HASH = re.compile(r"[0-9a-f]{64}")
@@ -45,6 +59,22 @@ def normalize(code):
         return None
     code = re.sub(r"[\s-]", "", code).upper()
     return code if len(code) == CODE_LENGTH and all(c in ALPHABET for c in code) else None
+
+
+def source_key(address):
+    """One rate-limit bucket per peer address: IPv4-mapped IPv6 as IPv4, without a zone index.
+
+    Whole IPv6 addresses rather than /64 prefixes: on a home LAN every device shares one
+    prefix, so a prefix bucket would let one device block all the others again.
+    """
+    if not isinstance(address, str) or not address:
+        return "unknown"
+    try:
+        parsed = ipaddress.ip_address(address.split("%", 1)[0])
+    except ValueError:
+        return "unknown"
+    mapped = getattr(parsed, "ipv4_mapped", None)
+    return str(mapped or parsed)
 
 
 def digest(token):
@@ -61,7 +91,8 @@ class Pairing:
         self.expires = 0.0
         self.reason = None
         self.failures = 0
-        self.attempts = deque()
+        self.attempts = deque()  # every source together
+        self.sources = OrderedDict()  # source key -> deque of attempt times, least recent first
         self.last_paired = None
         self.timer = None
 
@@ -181,26 +212,43 @@ class Pairing:
 
     # -- redeeming and checking -------------------------------------------------
 
-    def redeem(self, code, name):
+    def _admit(self, source):
+        """Count one attempt, or refuse it: per source first, then all sources together."""
         now = self.monotonic()
-        while self.attempts and now - self.attempts[0] > 60:
-            self.attempts.popleft()
-        if len(self.attempts) >= ATTEMPTS_PER_MINUTE:
+        for times in (self.attempts, *self.sources.values()):
+            while times and now - times[0] > 60:
+                times.popleft()
+        for key in [key for key, times in self.sources.items() if not times]:
+            del self.sources[key]
+        key = source_key(source)
+        mine = self.sources.pop(key, None) or deque()
+        self.sources[key] = mine  # most recently used last
+        if len(mine) >= ATTEMPTS_PER_MINUTE:
             raise BridgeError("rate_limited", "Too many pairing attempts; wait a minute")
+        if len(self.attempts) >= GLOBAL_ATTEMPTS_PER_MINUTE:
+            raise BridgeError("rate_limited", "Too many pairing attempts; wait a minute")
+        while len(self.sources) > MAX_SOURCES:
+            # Forget the least recently seen source; the global limit still holds for it.
+            self.sources.popitem(last=False)
+        mine.append(now)
         self.attempts.append(now)
+
+    def redeem(self, code, name, source=None):
+        self._admit(source)
         if not isinstance(name, str) or not NAME.fullmatch(name):
             raise BridgeError("invalid_request", "A client name of 1-64 printable characters is required")
         self.refresh()
         wanted = normalize(code)
         if self.code is None or wanted is None or not hmac.compare_digest(wanted, self.code):
-            if self.code is not None:
+            # Only a well-formed guess counts against the code: junk cannot withdraw it.
+            if self.code is not None and wanted is not None:
                 self.failures += 1
                 if self.failures >= MAX_FAILURES:
                     LOG.warning("Pairing code withdrawn after %d wrong attempts", self.failures)
                     self._end()
                     self.refresh()  # a fresh code if nothing has paired yet
                     self.changed()
-                else:
+                elif self.failures == 1 or self.failures % 50 == 0:  # not one journal line per guess
                     LOG.warning("Rejected a pairing attempt (%d left)", MAX_FAILURES - self.failures)
             raise BridgeError("invalid_code", "The pairing code is wrong or has expired")
         if len(self.clients) >= MAX_CLIENTS:

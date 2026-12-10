@@ -8,7 +8,15 @@ import stat
 import aiohttp
 import pytest
 from bigscreen_bridge.adapters import BridgeError
-from bigscreen_bridge.pairing import LIFETIME, MAX_FAILURES, Pairing
+from bigscreen_bridge.pairing import (
+    ATTEMPTS_PER_MINUTE,
+    GLOBAL_ATTEMPTS_PER_MINUTE,
+    LIFETIME,
+    MAX_FAILURES,
+    MAX_SOURCES,
+    Pairing,
+    source_key,
+)
 from bigscreen_bridge.status import PAIRING_INTERFACE, PairingInterface
 
 AUTH = {"Authorization": "Bearer " + "a" * 48}
@@ -49,14 +57,20 @@ def test_each_pairing_gets_its_own_token_and_only_its_hash_is_stored(pairing, tm
     assert [c["name"] for c in json.loads(text)["clients"]] == ["Home Assistant", "Second HA"]
 
 
+def guesser(n):
+    """A different source address for every 20 guesses, so the per-source limit stays out of the way."""
+    return f"10.0.{n // ATTEMPTS_PER_MINUTE}.1"
+
+
 def test_wrong_codes_are_limited(pairing, clock):
     code = pairing.public()["code"]
-    for _ in range(MAX_FAILURES - 1):
+    for n in range(MAX_FAILURES - 1):
         with pytest.raises(BridgeError, match="wrong or has expired"):
-            pairing.redeem("2222-2222", "x")
+            pairing.redeem("2222-2222", "x", guesser(n))
+    assert pairing.public()["code"] == code  # one guess short of the limit, the code still stands
     with pytest.raises(BridgeError):
-        pairing.redeem("2222-2222", "x")
-    # Withdrawn after five misses; while unpaired a new one takes its place.
+        pairing.redeem("2222-2222", "x", guesser(MAX_FAILURES))
+    # Withdrawn after MAX_FAILURES misses; while unpaired a new one takes its place.
     assert pairing.public()["code"] != code
     with pytest.raises(BridgeError) as error:
         pairing.redeem(code, "x")
@@ -231,3 +245,107 @@ def test_listing_without_paired_clients_says_a_code_is_shown(tmp_path, capsys):
 
     assert main(["--config-dir", str(tmp_path), "list"]) == 0
     assert capsys.readouterr().out == "No paired clients; the TV shows a pairing code.\n"
+
+
+def test_the_limits_follow_from_the_code_space():
+    """At most 200 well-formed guesses per code: a 3.1e-10 chance against one code."""
+    assert MAX_FAILURES / 30**8 < 3.1e-10
+    # One source at its limit cannot withdraw a code within the code's lifetime on its own.
+    assert ATTEMPTS_PER_MINUTE * LIFETIME / 60 < MAX_FAILURES
+
+
+def test_malformed_codes_never_withdraw_the_code(pairing, caplog):
+    code = pairing.public()["code"]
+    junk = ["", "bad", "2222-222", "2222-22222", "0000-0000", "OOOO-IIII", 12345678, None, "x" * 40]
+    for n in range(10 * len(junk)):
+        with pytest.raises(BridgeError) as error:
+            pairing.redeem(junk[n % len(junk)], "x", guesser(n))
+        assert error.value.code == "invalid_code"
+    assert pairing.public()["code"] == code and pairing.failures == 0
+    assert "Rejected a pairing attempt" not in caplog.text
+    assert pairing.redeem(code, "Home Assistant", "10.0.99.1")
+
+
+def test_one_noisy_source_does_not_rate_limit_another(pairing, clock):
+    code = pairing.public()["code"]
+    for _ in range(ATTEMPTS_PER_MINUTE):
+        with pytest.raises(BridgeError):
+            pairing.redeem("2222-2222", "x", "192.0.2.7")
+    for _ in range(50):  # refused attempts are not counted anywhere
+        with pytest.raises(BridgeError) as error:
+            pairing.redeem("2222-2222", "x", "::ffff:192.0.2.7")  # the same device over IPv6
+        assert error.value.code == "rate_limited"
+    assert pairing.failures == ATTEMPTS_PER_MINUTE and len(pairing.attempts) == ATTEMPTS_PER_MINUTE
+    assert pairing.redeem(code, "Home Assistant", "192.0.2.8")
+    clock.tick(61)
+    pairing.start()
+    assert pairing.redeem(pairing.public()["code"], "Second HA", "192.0.2.7")  # a minute later
+
+
+def test_all_sources_together_are_limited(pairing, clock):
+    for n in range(GLOBAL_ATTEMPTS_PER_MINUTE):
+        with pytest.raises(BridgeError) as error:
+            pairing.redeem("bad", "x", guesser(n))
+        assert error.value.code == "invalid_code"
+    with pytest.raises(BridgeError) as error:
+        pairing.redeem(pairing.public()["code"], "x", "192.0.2.99")
+    assert error.value.code == "rate_limited"
+    clock.tick(61)
+    assert pairing.redeem(pairing.public()["code"], "Home Assistant", "192.0.2.99")
+
+
+def test_the_source_table_is_bounded(pairing, clock):
+    for n in range(MAX_SOURCES + 40):
+        with pytest.raises(BridgeError):
+            pairing.redeem("bad", "x", f"2001:db8::{n:x}")
+    assert len(pairing.sources) == MAX_SOURCES
+    assert source_key(f"2001:db8::{MAX_SOURCES + 39:x}") in pairing.sources  # the newest are kept
+    assert source_key("2001:db8::0") not in pairing.sources
+    clock.tick(61)
+    with pytest.raises(BridgeError):
+        pairing.redeem("bad", "x", "192.0.2.1")
+    assert list(pairing.sources) == ["192.0.2.1"]  # quiet sources are forgotten
+
+
+@pytest.mark.parametrize(
+    "address,key",
+    [
+        ("192.0.2.1", "192.0.2.1"),
+        ("::ffff:192.0.2.1", "192.0.2.1"),
+        ("fe80::1%eth0", "fe80::1"),
+        ("2001:DB8:0::1", "2001:db8::1"),
+        ("not an address", "unknown"),
+        ("", "unknown"),
+        (None, "unknown"),
+    ],
+)
+def test_source_keys(address, key):
+    assert source_key(address) == key
+
+
+def test_wrong_guesses_are_logged_sparingly(pairing, caplog):
+    caplog.set_level(logging.WARNING, logger="bigscreen_bridge")
+    for n in range(MAX_FAILURES):
+        with pytest.raises(BridgeError):
+            pairing.redeem("2222-2222", "x", guesser(n))
+    rejected = [r for r in caplog.records if "Rejected a pairing attempt" in r.getMessage()]
+    assert len(rejected) == 1 + (MAX_FAILURES - 1) // 50
+    assert "withdrawn after 200 wrong attempts" in caplog.text
+
+
+async def test_junk_from_one_device_does_not_block_pairing_from_another(bridge, pairing):
+    """The reported lockout over HTTP: a second loopback address stands in for another LAN device."""
+    b, http = bridge
+    b.pairing = pairing
+    code = pairing.public()["code"]
+    url = http.make_url("/pair")
+    connector = aiohttp.TCPConnector(local_addr=("127.0.0.2", 0))
+    async with aiohttp.ClientSession(connector=connector) as noisy:
+        statuses = []
+        for n in range(ATTEMPTS_PER_MINUTE + 10):
+            junk = {"code": "2222-2222" if n % 2 else "nonsense", "name": "x"}
+            async with noisy.post(url, json=junk) as reply:
+                statuses.append(reply.status)
+    assert statuses == [403] * ATTEMPTS_PER_MINUTE + [429] * 10
+    reply = await http.post("/pair", json={"code": code, "name": "Home Assistant"})  # from 127.0.0.1
+    assert reply.status == 200 and (await reply.json())["ok"]
