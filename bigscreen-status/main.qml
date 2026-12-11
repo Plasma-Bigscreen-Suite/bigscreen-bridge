@@ -129,8 +129,7 @@ QQC2.ApplicationWindow {
 
     Loader {
         objectName: "liveSource"
-        // Nothing to show the answers on without the page.
-        active: window.live && !window.selfTest && pages.status === Loader.Ready
+        active: window.live
         source: "components/LiveSource.qml"
         onLoaded: {
             item.paused = Qt.binding(() => !window.foreground)

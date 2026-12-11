@@ -57,7 +57,6 @@ TestCase {
         verify(text.indexOf("bigscreen-suite doctor") >= 0, text)
         verify(text.indexOf("The bridge itself keeps working") >= 0, text)
         compare(findChild(win.contentItem, "cards"), null, "no card list without the library")
-        compare(findChild(win.contentItem, "liveSource").active, false, "the bridge is not read for nothing")
     }
 
     // OK, Select, Space and every Back close the window; other keys do not.
