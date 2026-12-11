@@ -37,3 +37,11 @@ def test_the_library_is_imported_with_its_alias_by_the_page_and_the_cards():
 def test_the_entry_file_opens_without_the_library():
     assert not ANY_PUBLIC.search(qml("main.qml"))
     assert "BigscreenUI." not in qml("main.qml")
+
+
+def test_launch_sh_copies_every_top_level_qml_file():
+    # The installer's list is checked by tests/test_install.sh; launch.sh has no test of its own.
+    copied = re.search(r"-cf - (.*?) \\", (STATUS / "launch.sh").read_text(encoding="utf-8"))
+    assert copied
+    for f in sorted(STATUS.glob("*.qml")):
+        assert f.name in copied.group(1).split(), f.name
