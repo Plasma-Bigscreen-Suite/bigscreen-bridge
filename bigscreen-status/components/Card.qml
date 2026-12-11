@@ -3,7 +3,7 @@ import QtQuick
 import QtQuick.Layouts
 import QtQuick.Controls as QQC2
 import org.kde.kirigami as Kirigami
-import org.kde.bigscreen as Bigscreen
+import org.kde.bigscreen.ui as BigscreenUI
 
 Item {
     id: card
@@ -48,7 +48,7 @@ Item {
         }
     }
 
-    Bigscreen.DelegateBackground {
+    BigscreenUI.DelegateBackground {
         anchors.fill: parent
         control: card
         highlighted: card.activeFocus

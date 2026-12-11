@@ -25,6 +25,12 @@ exec "$real_python" "\$@"
 EOF
 printf '#!/bin/sh\necho "systemctl $*" >> "%s"\n' "$LOG" > "$work/bin/systemctl"
 printf '#!/bin/sh\nexit 0\n' > "$work/bin/update-desktop-database"
+# Qt's QML folder is $STUB_QT_QML; KDE Bigscreen UI is found only where a test puts it.
+cat > "$work/bin/qtpaths6" <<'EOF'
+#!/bin/sh
+[ -z "$STUB_QT_QML" ] || echo "$STUB_QT_QML"
+EOF
+unset QML_IMPORT_PATH XDG_DATA_HOME STUB_QT_QML
 chmod +x "$work/bin/"*
 export PATH="$work/bin:$PATH"
 
@@ -53,7 +59,12 @@ assert c["update"] == {"channel": "stable", "auto": True}, c["update"]
 PY
 [ -f "$(dirname "$config")/clients.json" ] || fail "clients.json lost"
 [ "$(stat -c %a "$config" 2>/dev/null || stat -f %Lp "$config")" = 600 ] || fail "config is not 0600"
-[ -f "$HOME/.local/share/bigscreen-status/main.qml" ] || fail "status screen not installed"
+[ -f "$HOME/.local/share/bigscreen-status/main.qml" ] && [ -f "$HOME/.local/share/bigscreen-status/App.qml" ] \
+    || fail "status screen not installed"
+for words in "KDE Bigscreen UI (org.kde.bigscreen.ui) is not installed" "The bridge itself keeps working" \
+             "run: bigscreen-suite doctor"; do
+    grep -q "$words" "$work/out.log" || { cat "$work/out.log"; fail "no warning that the status screen lacks KDE Bigscreen UI"; }
+done
 desktop="$HOME/.local/share/applications/bigscreen-status.desktop"
 grep -q "$HOME/.local/share/bigscreen-status" "$desktop" || fail "status launcher not written"
 ! grep -q @DIR@ "$desktop" || fail "@DIR@ left in the launcher"
@@ -146,6 +157,46 @@ for hash in 0000000000000000000000000000000000000000000000000000000000000000 "$g
 done
 "$real_python" -c "import json,sys; u=json.load(open(sys.argv[1]))['update']; assert u == {'channel': 'prerelease', 'auto': False}, u" "$config" \
     || fail "a plain re-run changed the update settings"
+
+# KDE Bigscreen UI installed with Qt, in the suite's private build, or on QML_IMPORT_PATH: no
+# warning. Missing or not, the bridge is installed and started.
+module() { mkdir -p "$1/org/kde/bigscreen/ui" && echo "module org.kde.bigscreen.ui" > "$1/org/kde/bigscreen/ui/qmldir"; }
+module "$work/qt-qml"
+module "$work/elsewhere"
+for where in "STUB_QT_QML=$work/qt-qml" "QML_IMPORT_PATH=/nothing:$work/elsewhere" private; do
+    : > "$LOG"
+    if [ "$where" = private ]; then
+        module "$HOME/.local/share/bigscreen-suite/bigscreen-ui/lib/x86_64-linux-gnu/qml"
+        set --
+    else
+        set -- "$where"
+    fi
+    env "$@" sh scripts/install-tv.sh > "$work/out.log" 2>&1 || { cat "$work/out.log"; fail "install ($where) exited non-zero"; }
+    ! grep -q "Bigscreen UI" "$work/out.log" || { cat "$work/out.log"; fail "warned although KDE Bigscreen UI is there ($where)"; }
+    grep -q "restart bigscreen-bridge.service" "$LOG" || fail "bridge not restarted ($where)"
+done
+
+# The installed screen's run.sh hands the private build to its systemd-run unit, which does not
+# inherit the script's environment, and passes nothing when there is no private build.
+cat > "$work/bin/systemd-run" <<'EOF'
+#!/bin/sh
+for a in "$@"; do echo "systemd-run-arg $a" >> "$LOG"; done
+EOF
+chmod +x "$work/bin/systemd-run"
+private="$HOME/.local/share/bigscreen-suite/bigscreen-ui/lib/x86_64-linux-gnu/qml"
+: > "$LOG"
+sh "$HOME/.local/share/bigscreen-status/run.sh" --fixtures healthy
+grep -qx "systemd-run-arg --setenv=QML_IMPORT_PATH=$private" "$LOG" || { cat "$LOG"; fail "run.sh did not pass the private build"; }
+grep -qx "systemd-run-arg --setenv=QML_XHR_ALLOW_FILE_READ=1" "$LOG" || fail "run.sh lost the file-read switch"
+grep -qx "systemd-run-arg --fixtures" "$LOG" || fail "run.sh lost its arguments"
+: > "$LOG"
+QML_IMPORT_PATH=/opt/qml sh "$HOME/.local/share/bigscreen-status/run.sh"
+grep -qx "systemd-run-arg --setenv=QML_IMPORT_PATH=$private:/opt/qml" "$LOG" || { cat "$LOG"; fail "run.sh dropped QML_IMPORT_PATH"; }
+rm -rf "$HOME/.local/share/bigscreen-suite"
+: > "$LOG"
+sh "$HOME/.local/share/bigscreen-status/run.sh"
+! grep -q "QML_IMPORT_PATH" "$LOG" || { cat "$LOG"; fail "run.sh set QML_IMPORT_PATH without a private build"; }
+grep -q "systemd-run-arg qml6" "$LOG" || fail "run.sh did not start qml6"
 
 echo "install-tv.sh: all checks passed"
 

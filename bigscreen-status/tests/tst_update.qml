@@ -153,6 +153,23 @@ KeysCase {
         compare(card().message, "Not updated; playback goes on.")
     }
 
+    function test_every_back_cancels_the_question_once() {
+        show("available", true)
+        const spy = createTemporaryObject(spyComponent, win.contentItem, {target: win})
+        const backs = [() => press(Qt.Key_Back), () => press(Qt.Key_Backspace),
+                       () => mouseClick(win.contentItem, 20, 20, Qt.BackButton)]
+        for (let i = 0; i < backs.length; i++) {
+            press(Qt.Key_Return)
+            verify(card().confirming)
+            backs[i]()
+            verify(!card().confirming, "Back " + i + " did not cancel")
+            compare(card().message, "Not updated; playback goes on.")
+            verify(!card().expanded, "Back " + i + " also folded the card")
+            compare(spy.count, 0, "Back " + i + " while asking closed the screen")
+        }
+        compare(calls("Execute update_install"), 0, "nothing was sent")
+    }
+
     function test_playback_that_started_unseen_turns_into_the_question() {
         show("available")
         findChild(win, "liveSource").item.paused = true   // the screen does not see the change

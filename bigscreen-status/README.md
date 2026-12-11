@@ -17,11 +17,25 @@ The bridge installer (`install.sh` or `scripts/install-tv.sh`) installs the scre
 the TV and adds **Bridge Status** to the launcher. `launch.sh` installs and drives it
 from a development machine over SSH.
 
-Requirements on the TV: `qml6`, Kirigami, `org.kde.bigscreen` and Plasma's own
-`org.kde.plasma.workspace.dbus` QML module (part of `plasma-workspace`). Plasma
-Bigscreen on KDE neon has all four (checked on Qt 6.11.1, plasma-workspace 6.8.2);
-nothing is built and nothing extra is installed. The bridge must include the
-Status interface; an older bridge is reported as "Bridge has no Status interface".
+Requirements on the TV: `qml6`, Qt 6.11 or newer, Kirigami, Plasma's own
+`org.kde.plasma.workspace.dbus` QML module (part of `plasma-workspace`) and
+[KDE Bigscreen UI](https://invent.kde.org/libraries/bigscreen-ui) (`org.kde.bigscreen.ui`)
+at the commit the suite pins (`ef7d939`, version 0.1.0). Plasma Bigscreen on KDE neon has
+the first four; KDE neon has no package of Bigscreen UI. It comes from the distribution's
+package where there is one, from a build installed with Qt, or from a private build in
+`~/.local/share/bigscreen-suite/bigscreen-ui`, which `run.sh` puts on `QML_IMPORT_PATH` by
+itself. `bigscreen-suite doctor` says which is missing and how to get it. Without it the
+screen opens on a page that says so, and the installer warns; the bridge needs none of this
+and keeps working either way. The screen no longer uses the Plasma Bigscreen shell's private
+`org.kde.bigscreen` module. The bridge must include the Status interface; an older bridge is
+reported as "Bridge has no Status interface".
+
+`main.qml` needs no Bigscreen UI: it owns the window, the data and the command line, and
+loads the page, `App.qml`. Back (Escape, the remote's Back key and the mouse's Back button)
+is the library's `BackHandler`: it folds an open sources panel, answers the Update card's
+question, or closes the screen, and a held Back acts once. Backspace does the same through
+the screen's own key handler. OK stays the card's own (Return, Enter, Select, on press).
+The cards draw with the library's `DelegateBackground`.
 
 ```sh
 ./launch.sh install               # copy to the TV and add "Bridge Status" to the launcher
@@ -34,6 +48,10 @@ Status interface; an older bridge is reported as "Bridge has no Status interface
 ./launch.sh uninstall             # stop it and remove its files and launcher entry
 ```
 
+After the arguments, `-- --shot FILE` draws the screen to FILE and quits, and
+`-- --self-test` quits at once with status 0 when the page loads and 1 when it does not
+(`qml6 main.qml -- --fixtures healthy --shot healthy.png`).
+
 `BIGSCREEN_HOST` overrides the target (default `mediac@192.168.30.153`). Files go
 to `~/.local/share/bigscreen-status`, the launcher entry to
 `~/.local/share/applications/bigscreen-status.desktop`. On the TV, `run.sh` starts
@@ -45,7 +63,7 @@ The bridge service is never touched.
 | --- | --- |
 | ▲ ▼ | move between cards |
 | OK | show which snapshot and diagnostics fields the card uses |
-| Back | close the sources panel, then close the screen |
+| Back | close the sources panel, then close the screen (Escape, Backspace and the mouse's Back button too) |
 | ◀ ▶ | previous / next scenario (fixture mode only); on the Update card, choose an action |
 
 The **Update** card sits under the Bridge card. It says in words where the bridge
@@ -91,6 +109,22 @@ empty service nothing arrives (tested on the TV).
 `--fixtures` reads `fixtures/*.json` instead of the bus, with ◀ ▶ switching
 scenarios and a MOCK DATA badge. `QML_XHR_ALLOW_FILE_READ=1` (set by `run.sh`) lets
 QML read the JSON.
+
+## Tests
+
+`sh tests/run.sh` runs the key tests offscreen with Qt Quick Test, each file on its own private
+session bus with a throwaway home: live mode against a stand-in bridge (`tests/fake_status.py`),
+no bridge, a bridge without the Status interface, fixture mode, the window with Bigscreen UI
+hidden by `tests/qml-shadow` (the message page, and that OK and Back close it), the whole
+screen against the real bridge (`tests/qml-integration`: `tests/bridge_service.py` serves the
+bridge's own Status, Pairing and Control interfaces and its `/pair` endpoint, with stand-ins only
+for KWin, MPRIS, GitHub and systemctl), and the self-test with and without the library. It needs
+`qmltestrunner`, `qml6`, Plasma's QML modules, Bigscreen UI (installed with Qt, or on
+`QML_IMPORT_PATH`, which it passes on), `python3-dbus-next`, and for the real bridge a Python
+with the bridge's dependencies (`BRIDGE_PYTHON`, default `python3`). `pytest
+bigscreen-status/tests/test_keys.py` runs it in a KDE neon container (`tests/Dockerfile`) where
+`tests/build-bigscreen-ui.sh` builds Bigscreen UI at the pinned commit and the bridge's runtime
+comes from `requirements-tv.txt`; CI runs that in the bridge's integration level.
 
 ## Scenarios
 
