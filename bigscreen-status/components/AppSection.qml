@@ -16,7 +16,7 @@ Card {
     // MPRIS players are listed in the snapshot only when no native hook owns them.
     readonly property var player: (Ui.snap.sessions || []).find(s => s.app === appId && String(s.id).startsWith("mpris:")) || null
     // Couchside's supervisor keeps Sendspin off while a video app is in front: a normal state.
-    readonly property bool held: owner && !!Ui.snap.sendspin && Ui.snap.sendspin.status === "held"
+    readonly property bool held: appId === "couchside" && !!Ui.snap.sendspin && Ui.snap.sendspin.status === "held"
     readonly property color good: Kirigami.Theme.positiveTextColor
     readonly property color warn: Kirigami.Theme.neutralTextColor
     readonly property color bad: Kirigami.Theme.negativeTextColor
