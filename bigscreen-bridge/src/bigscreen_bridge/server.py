@@ -57,6 +57,7 @@ from .pairing import Pairing
 from .power import PowerManager
 from .sendspin import SendspinMonitor
 from .sessions import SessionController
+from .speaker_hold import SpeakerHold
 from .status import PATH as STATUS_PATH
 from .status import PairingInterface, StatusInterface, StatusSignal
 from .stremio import StremioHook, validate_seek
@@ -215,6 +216,7 @@ class Bridge:
         self.sessions = None
         self.sendspin = None
         self.auto_pause = None
+        self.speaker_hold = None  # Couchside's speaker held off for video (SpeakerHold); set by serve()
         self.components = None  # Glance, Ambient and Assist; set by serve()
         self.updates = None  # manual updates (update_control.Updates); set by serve()
         self.local_cache = OrderedDict()  # request ids of org.bigscreen.Bridge.Control
@@ -256,12 +258,15 @@ class Bridge:
             and (c != "seek" or media.get("duration", 0) > 0)
         ]
 
-    def snapshot(self):
+    def active_app(self):
+        """The snapshot's `active_app`: the app whose window is active, or the one under Glance."""
         active = next(
             (app.id for app in APPS for w in self.wm.windows if w.get("active") and app.matches(w)), None
         )
-        if active is None:
-            active = self._held_focus()
+        return self._held_focus() if active is None else active
+
+    def snapshot(self):
+        active = self.active_app()
         snapshot = {
             "type": "state",
             "protocol": 1,
@@ -303,6 +308,8 @@ class Bridge:
                 "stream_active": any(row.get("stream_active") for row in ours) if self.audio else None,
                 "auto_pause": self.auto_pause.enabled if self.auto_pause else None,
             }
+        if self.speaker_hold:
+            snapshot["speaker_hold"] = self.speaker_hold.state()
         if self.components is not None:
             snapshot["components"] = self.components.snapshot()
             snapshot["features"] = list(FEATURES)
@@ -346,16 +353,42 @@ class Bridge:
         app = self.auto_pause.due(self.snapshot(), player and player["state"])
         if not app:
             return False
-        key = next(k for k, p in self.sessions.players.items() if p.get("role") == "music_assistant")
         try:
-            async with self.sessions.lock:
-                await self.sessions.mpris.pause_music(key)
+            await self.pause_music()
         except BridgeError as exc:
             self.auto_pause.record(app, exc)
         else:
             self.auto_pause.record(app)
         self.diagnostics.changed()
         return True
+
+    async def pause_music(self):
+        """Pause Sendspin through MPRIS: Music Assistant pauses the group and still owns playback."""
+        key = next(k for k, p in self.sessions.players.items() if p.get("role") == "music_assistant")
+        async with self.sessions.lock:
+            await self.sessions.mpris.pause_music(key)
+
+    async def check_speaker_hold(self):
+        """Hold the speaker off while a video app is in front; True when anything changed.
+
+        Music playing when the hold is first placed is paused first (and never resumed); a pause
+        that fails is logged and the hold is placed anyway.
+        """
+        if not self.speaker_hold:
+            return False
+        active, paused = self.active_app(), False
+        player = self.sendspin_player()
+        if self.speaker_hold.placing(active) and player and player["state"] == "playing":
+            try:
+                await self.pause_music()
+            except Exception as exc:  # best effort: the hold matters more than the pause
+                LOG.warning(
+                    "Could not pause the music for %s: %s", active, getattr(exc, "code", type(exc).__name__)
+                )
+            else:
+                paused = True
+                LOG.info("Paused Sendspin because %s came to the front", active)
+        return self.speaker_hold.update(active) or paused
 
     def sendspin_player(self):
         """Sendspin's MPRIS player (state and music metadata), or None while it has none."""
@@ -971,10 +1004,15 @@ async def serve(config_path, diagnostics=None):
     wm.recorder = bridge.diagnostics
     notification = None
 
+    # Applications and MPRIS players announce their own changes; the timer is only a
+    # safety net, plus the sole source for hooks that never announce anything.
+    wake = asyncio.Event()
+
     def changed():
         nonlocal notification
         if notification is None or notification.done():
             notification = asyncio.create_task(bridge.window_changed())
+        wake.set()  # the app in front may have changed: place or release the speaker hold now
 
     wm.changed = changed
     runner = None
@@ -1009,6 +1047,7 @@ async def serve(config_path, diagnostics=None):
         bridge.audio = AudioManager()
         bridge.lights = Lights(config, wm.bus, system_bus, user=getpass.getuser())
         bridge.sendspin = SendspinMonitor()
+        bridge.speaker_hold = SpeakerHold()
         bridge.auto_pause = MusicAutoPause(
             Path(config_path).parent / "sendspin.json", config.get("pause_music_for_video", True)
         )
@@ -1029,9 +1068,6 @@ async def serve(config_path, diagnostics=None):
         for name, hook in bridge.components.hooks.items():
             hook.on_owner_lost = functools.partial(bridge.owner_lost, name)
 
-        # Applications and MPRIS players announce their own changes; the timer is only a
-        # safety net, plus the sole source for hooks that never announce anything.
-        wake = asyncio.Event()
         mpris.on_change = wake.set
         mpris.follow("vacuumtube", bridge.vacuumtube)
         for hook in hooks + components:
@@ -1075,6 +1111,12 @@ async def serve(config_path, diagnostics=None):
                         type(failure).__name__,
                         getattr(failure, "code", "unexpected"),
                     )
+                try:
+                    # Every pass, so at least every FAST_POLL: often enough to renew the hold in time.
+                    if await bridge.check_speaker_hold():
+                        wake.set()  # read the paused music and tell clients at once
+                except Exception as exc:  # never let the hold stop state updates
+                    LOG.warning("Speaker hold failed: %s", type(exc).__name__)
                 try:
                     if await bridge.check_auto_pause():
                         wake.set()  # read the paused state at once
@@ -1132,6 +1174,8 @@ async def serve(config_path, diagnostics=None):
                 task.cancel()
                 with contextlib.suppress(asyncio.CancelledError):
                     await task
+        if bridge.speaker_hold:
+            bridge.speaker_hold.release()  # the speaker comes back with the bridge gone
         if runner:
             for client in list(bridge.clients):
                 await client.close(code=1001, message=b"Bridge stopping")
