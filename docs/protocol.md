@@ -184,15 +184,19 @@ While Couchside is installed (or Sendspin is found), the snapshot carries:
 ```json
 "sendspin": {"available", "status", "listening", "port", "music_assistant_connected",
              "server_address", "server_name", "player_id", "pairing_code", "pairing_error",
-             "supervisor": {"state", "exit_code"} | null, "last_log",
+             "supervisor": {"state", "exit_code", "reason"} | null, "hold_reason", "last_log",
              "player": {"state", "media"} | null, "stream_active": true | false | null,
              "auto_pause": true | false | null}
 ```
 
-`status` is `not_running` (nothing listens on the port), `pairing_failed`,
-`pairing_required` (a code was logged since the daemon started and no server was
-admitted after it), `connected` (Music Assistant has a connection open) or
-`waiting_for_server`. `player` is Sendspin's MPRIS player; for it alone `media` also
+`status` is `held` (Couchside's supervisor keeps the daemon off for the bridge's
+speaker hold, below; a normal state, not a fault, shown as "Off while a video app is in
+front"; `hold_reason` is then the app in front), `not_running` (nothing listens on the
+port), `pairing_failed`, `pairing_required` (a code was logged since the daemon started
+and no server was admitted after it), `connected` (Music Assistant has a connection
+open) or `waiting_for_server`. `held` comes from the supervisor's `sendspin.status`
+(`"state": "held"`, with its `reason`: at most 64 printable characters, else `null`)
+and wins over what the port shows; `hold_reason` is `null` in every other status. `player` is Sendspin's MPRIS player; for it alone `media` also
 keeps `artist`, `album`, `album_artist`, `genre` and an `http(s)` `image_url` when they
 are sent (Sendspin 9 sends title, artist, album and length only). Sendspin reports
 `Stopped` for a pause, so with a track loaded its state is `paused`.
@@ -214,6 +218,38 @@ is changed with
 which returns `{"enabled", "changed"}` and is kept in `sendspin.json` (0600) next to
 the config. Diagnostics add `auto_pause` and `last_auto_pause: {"at", "app", "ok",
 "error"}` to their `sendspin` section; the bridge logs every automatic pause. `app` is the app, else the MPRIS player's name.
+
+**Speaker off for video.** While Stremio TV, Flimmer or VacuumTube is `active_app`, the
+TV's speaker is off, so Home Assistant and Music Assistant cannot start music on it;
+with any other app, the home screen or the screensaver in front it is on again. It is
+always on; there is no setting. The bridge (`bigscreen_bridge/speaker_hold.py`) asks
+Couchside's supervisor through a hold file,
+`~/.var/app/io.github.shreyasajj.Couchside/.local/state/couchside/sendspin.hold`:
+
+```json
+{"until": 1797452314, "reason": "stremio"}
+```
+
+`until` is Unix time in seconds (wall clock), `reason` the app in front (`stremio`,
+`flimmer` or `vacuumtube`). The supervisor keeps Sendspin off while `until` is in the
+future and at most 120 s ahead. The bridge writes the file (a temporary file in the same
+directory, mode 0600, then a rename) with `until` 60 s ahead when a video app comes to the
+front, again at least every 20 s while it stays there, and at once when another video app
+takes its place; it deletes the file as soon as none is in front. It checks on every pass of
+its refresh loop, which runs on every KWin window change and at least every 2 s, so a
+bridge that stops or stalls lets the hold run out within a minute. It writes only into
+Couchside's existing state directory and never creates it; a write or delete that fails is
+logged once per run of failures and tried again on the next pass. At start it deletes a
+file left by an earlier run unless a video app is in front; on shutdown it deletes the
+file it wrote. When it first places a hold and Sendspin plays, it pauses the music first
+(MPRIS `Pause`, as above; a failure is logged and the hold is placed anyway). Nothing is
+resumed when the hold ends. Every snapshot from a bridge that has this carries:
+
+```json
+"speaker_hold": {"held": true | false, "reason": "stremio" | "flimmer" | "vacuumtube" | null}
+```
+
+`held` is whether this bridge's hold file is in place; `reason` is the app it names.
 
 Every snapshot also has `now_playing`: `{app, state, source: "app" | "mpris", title,
 image_url, artist?, album?, album_artist?, genre?, position?, duration?,
