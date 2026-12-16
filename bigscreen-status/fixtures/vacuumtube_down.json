@@ -347,6 +347,7 @@
     "server_name": null,
     "player_id": "living-room",
     "supervisor": null,
+    "hold_reason": null,
     "last_log": "Starting Sendspin daemon: living-room",
     "player": {
       "state": "playing",
@@ -362,6 +363,10 @@
     },
     "stream_active": true,
     "auto_pause": null
+  },
+  "speaker_hold": {
+    "held": false,
+    "reason": null
   },
   "now_playing": {
     "app": "vacuumtube",
@@ -527,6 +532,7 @@
       "server_name": null,
       "player_id": "living-room",
       "supervisor": null,
+      "hold_reason": null,
       "last_log": "Starting Sendspin daemon: living-room",
       "auto_pause": null,
       "last_auto_pause": null,

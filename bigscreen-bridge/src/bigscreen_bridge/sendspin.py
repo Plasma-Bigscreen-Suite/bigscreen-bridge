@@ -9,7 +9,8 @@ Music Assistant connects to. Without talking to either, the bridge reads:
 - the tail of the daemon log Couchside keeps: its client ID (Music Assistant's player
   ID for this TV), pairing codes and failures (the daemon only logs them; Couchside's
   own patterns, from sendspin 9.1.0) and the server it admitted;
-- Couchside's `sendspin.status`, the supervisor's own record (`state`, `exit_code`).
+- Couchside's `sendspin.status`, the supervisor's own record (`state`, `exit_code`, and
+  `reason` while it holds the speaker off: `state` is then `held`, see speaker_hold.py).
 """
 
 import asyncio
@@ -26,7 +27,8 @@ DEFAULT_PORT = 8937
 LOG_TAIL_BYTES = 65536
 LOG_LINES = 20
 LINE_LIMIT = 300
-STATUSES = ("not_running", "waiting_for_server", "connected", "pairing_required", "pairing_failed")
+STATUSES = ("not_running", "waiting_for_server", "connected", "pairing_required", "pairing_failed", "held")
+REASON_LIMIT = 64
 
 LISTEN, ESTABLISHED = "0A", "01"
 _STARTED = re.compile(r"Starting Sendspin daemon: (?P<v>\S+)")
@@ -99,17 +101,20 @@ def read_port(path):
 
 
 def read_supervisor(path):
-    """Couchside's `sendspin.status`: {"state", "exit_code"}, or None without one."""
+    """Couchside's `sendspin.status`: {"state", "exit_code", "reason"}, or None without one."""
     try:
         data = json.loads(Path(path).read_text())
     except (OSError, ValueError):
         return None
     if not isinstance(data, dict):
         return None
-    state, code = data.get("state"), data.get("exit_code")
+    state, code, reason = data.get("state"), data.get("exit_code"), data.get("reason")
+    if not (isinstance(reason, str) and reason.isprintable()):
+        reason = ""
     return {
         "state": state[:32] if isinstance(state, str) else None,
         "exit_code": code if type(code) is int else None,
+        "reason": reason[:REASON_LIMIT] or None,
     }
 
 
@@ -143,6 +148,7 @@ class SendspinMonitor:
             "server_name": None,
             "player_id": None,
             "supervisor": None,
+            "hold_reason": None,
             "last_log": None,
         }
         self._previous = None
@@ -165,8 +171,12 @@ class SendspinMonitor:
         port, listening, peers, log, log_found, supervisor = await asyncio.to_thread(self.read)
         pending = log["pairing"] == "required"
         connected = bool(peers)
+        # The supervisor turned the daemon off on purpose (a video app is in front): not a fault.
+        held = bool(supervisor and supervisor["state"] == "held")
         status = (
-            "not_running"
+            "held"
+            if held
+            else "not_running"
             if not listening
             else "pairing_failed"
             if log["pairing"] == "failed"
@@ -189,6 +199,7 @@ class SendspinMonitor:
             "server_name": log["server_name"],
             "player_id": log["player_id"],
             "supervisor": supervisor,
+            "hold_reason": supervisor["reason"] if held else None,
             "last_log": log["last_line"],
         }
         self._report(listening, connected, port)

@@ -16,7 +16,7 @@ import re
 import time
 import uuid
 
-from .adapters import BridgeError
+from .adapters import VIDEO_APPS, BridgeError
 
 LOG = logging.getLogger(__name__)
 OWNERS = ("glance", "ambient", "assist", "home_assistant")
@@ -237,11 +237,7 @@ class SessionController:
         ]
 
     def hooks(self):
-        return {
-            app: hook
-            for app in ("stremio", "flimmer", "vacuumtube")
-            if (hook := getattr(self.bridge, app, None)) is not None
-        }
+        return {app: hook for app in VIDEO_APPS if (hook := getattr(self.bridge, app, None)) is not None}
 
     @staticmethod
     def identity(player):

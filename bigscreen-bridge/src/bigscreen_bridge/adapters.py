@@ -23,6 +23,8 @@ APPS = (
     App("flimmer", "Flimmer", "io.github.jclsn.Flimmer", ("flimmer",)),
     App("vacuumtube", "VacuumTube", "rocks.shy.VacuumTube", ("vacuumtube",)),
 )
+# The apps that play video with their own native hooks; Couchside's music is the other kind.
+VIDEO_APPS = ("stremio", "flimmer", "vacuumtube")
 
 
 class BridgeError(Exception):

@@ -103,7 +103,13 @@ async def test_the_polling_loop_survives_failures_and_shutdown_closes_clients(li
             await release.wait()
             raise RuntimeError("sendspin log unreadable")
 
-    attempts = []
+    attempts, holds = [], []
+
+    async def check_speaker_hold(self):
+        holds.append(1)
+        if len(holds) == 1:
+            return True  # it paused the music: read again at once
+        raise RuntimeError("unexpected")
 
     async def check_auto_pause(self):
         attempts.append(1)
@@ -121,6 +127,7 @@ async def test_the_polling_loop_survives_failures_and_shutdown_closes_clients(li
     tmp = lifecycle.config.parent
     monkeypatch.setattr(server, "SendspinMonitor", lambda: Sendspin(root=tmp / "sendspin", proc=tmp / "proc"))
     monkeypatch.setattr(server.Bridge, "check_auto_pause", check_auto_pause)
+    monkeypatch.setattr(server.Bridge, "check_speaker_hold", check_speaker_hold)
     monkeypatch.setattr(server, "MqttLink", Link)
     config = json.loads(lifecycle.config.read_text())
     config["mqtt"] = {"host": "broker.invalid"}
@@ -151,6 +158,7 @@ async def test_the_polling_loop_survives_failures_and_shutdown_closes_clients(li
     warnings = [r.getMessage() for r in caplog.records]
     assert "State refresh failed: RuntimeError (unexpected)" in warnings
     assert "Music auto-pause failed: RuntimeError" in warnings
+    assert "Speaker hold failed: RuntimeError" in warnings and len(holds) >= 2
     assert lifecycle.kwin.closed and lifecycle.system.disconnected
 
 
@@ -159,3 +167,34 @@ async def test_music_auto_pause_refuses_unexpected_arguments(bridge):
     with pytest.raises(BridgeError, match="Unexpected command arguments") as caught:
         await b.execute(dict(id="m", command="set_music_auto_pause", enabled=True, app="couchside"))
     assert caught.value.code == "invalid_request"
+
+
+async def test_the_service_holds_the_speaker_while_a_video_app_is_in_front(lifecycle):  # noqa: F811
+    state = lifecycle.config.parent / "sendspin/.local/state/couchside"
+    state.mkdir(parents=True)
+    hold = state / "sendspin.hold"
+    hold.write_text('{"until": 1, "reason": "stremio"}')  # left by a bridge that crashed
+
+    async def until(condition):
+        for _ in range(1000):
+            if condition():
+                return
+            await asyncio.sleep(0.01)
+        raise AssertionError("never happened")
+
+    task = asyncio.create_task(server.serve(lifecycle.config))
+    await until_healthy(lifecycle.port)
+    await until(lambda: not hold.exists())  # nothing in front at start: the leftover goes
+    async with aiohttp.ClientSession(headers=AUTH) as session:
+        ws = await session.ws_connect(f"http://127.0.0.1:{lifecycle.port}/ws")
+        assert (await ws.receive_json())["speaker_hold"] == {"held": False, "reason": None}
+        lifecycle.kwin.windows = [{"id": "tv", "desktop": "rocks.shy.VacuumTube", "active": True}]
+        lifecycle.kwin.changed()
+        await until(hold.exists)
+        assert json.loads(hold.read_text())["reason"] == "vacuumtube"
+        update = await asyncio.wait_for(ws.receive_json(), 5)
+        while update["speaker_hold"] != {"held": True, "reason": "vacuumtube"}:
+            update = await asyncio.wait_for(ws.receive_json(), 5)
+        os.kill(os.getpid(), signal.SIGTERM)
+        await asyncio.wait_for(task, 5)
+    assert not hold.exists()  # the speaker comes back with the bridge gone

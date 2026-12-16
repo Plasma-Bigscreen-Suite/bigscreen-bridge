@@ -1,7 +1,7 @@
 // The whole screen against the real bridge (bridge_service.py: the bridge's own Status, Pairing
 // and Control interfaces and its HTTP pairing endpoint on a private bus and loopback). Every Back,
 // OK on each kind of card, pairing a client with the code the screen shows, checking for and
-// starting an update through the question, and closing.
+// starting an update through the question, the speaker held off for video, and closing.
 import QtQuick
 import QtTest
 import org.kde.plasma.workspace.dbus as DBus
@@ -101,6 +101,17 @@ KeysCase {
         const spy = createTemporaryObject(spyComponent, win.contentItem, {target: win})
         mouseClick(win.contentItem, 20, 20, Qt.BackButton)
         compare(spy.count, 1)
+    }
+
+    function test_e_the_speaker_held_for_video_is_a_normal_state() {
+        compare(Ui.snap.speaker_hold.held, true)
+        compare(Ui.snap.speaker_hold.reason, "stremio")
+        compare(Ui.snap.sendspin.status, "held")
+        compare(Ui.snap.sendspin.hold_reason, "stremio")
+        press(Qt.Key_Down, 3)
+        compare(card().appId, "couchside")
+        compare(findChild(card(), "appDetail").text, "Off while a video app is in front")
+        compare(Ui.diag.sendspin.status, "held")
     }
 
     function port() {

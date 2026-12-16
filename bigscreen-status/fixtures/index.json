@@ -52,5 +52,11 @@
     "title": "Burst of failed commands",
     "summary": "An automation fired a run of invalid or unanswerable requests.",
     "file": "command_burst.json"
+  },
+  {
+    "id": "speaker_held",
+    "title": "Speaker off for video",
+    "summary": "Stremio TV is in front, so the speaker is off and Music Assistant cannot start music on it.",
+    "file": "speaker_held.json"
   }
 ]

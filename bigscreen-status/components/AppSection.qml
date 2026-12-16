@@ -15,6 +15,8 @@ Card {
     readonly property var media: app.media || null
     // MPRIS players are listed in the snapshot only when no native hook owns them.
     readonly property var player: (Ui.snap.sessions || []).find(s => s.app === appId && String(s.id).startsWith("mpris:")) || null
+    // Couchside's supervisor keeps Sendspin off while a video app is in front: a normal state.
+    readonly property bool held: appId === "couchside" && !!Ui.snap.sendspin && Ui.snap.sendspin.status === "held"
     readonly property color good: Kirigami.Theme.positiveTextColor
     readonly property color warn: Kirigami.Theme.neutralTextColor
     readonly property color bad: Kirigami.Theme.negativeTextColor
@@ -23,7 +25,7 @@ Card {
     heading: Ui.appName(appId)
     headingDetail: hook ? hook.endpoint : ""
     sources: "<b>Snapshot:</b> apps[" + appId + "].installed, running, "
-           + (owner ? "playback_owner, ma_player_id, view; sessions[] (Sendspin)" : "hook_installed, control_available, state, media, view")
+           + (owner ? "playback_owner, ma_player_id, view; sessions[] (Sendspin); sendspin.status" : "hook_installed, control_available, state, media, view")
            + "<br><b>Diagnostics:</b> hooks." + appId + ".reachable, ready, mode, poll_reason, signals_received, "
            + "last_signal_at, last_read_at, last_read_ok, consecutive_failures, last_error"
            + (appId === "flimmer" ? ", catalogue_loading" : "")
@@ -155,6 +157,7 @@ Card {
                 }
 
                 QQC2.Label {
+                    objectName: "appDetail"
                     Layout.fillWidth: true
                     elide: Text.ElideRight
                     font.pixelSize: Ui.small
@@ -162,6 +165,7 @@ Card {
                     visible: text !== ""
                     text: {
                         const m = root.media, h = root.hook
+                        if (root.held) return "Off while a video app is in front"
                         if (root.owner)
                             return root.app.running || root.player ? "Played by Music Assistant · " + (root.app.ma_player_id || "no local player")
                                  + (root.app.view ? " · UI: " + root.app.view.type.replace("_", " ") : "") : ""

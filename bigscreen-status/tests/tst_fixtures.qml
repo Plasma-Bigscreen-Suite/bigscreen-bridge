@@ -1,6 +1,7 @@
 // Fixture mode: ◀ ▶ step through the recorded scenarios.
 import QtQuick
 import QtTest
+import org.kde.kirigami as Kirigami
 
 KeysCase {
     name: "Fixtures"
@@ -33,6 +34,20 @@ KeysCase {
         press(Qt.Key_Down, 2)
         press(Qt.Key_Return)
         verify(card().expanded, "without a bridge, OK on Pairing shows its sources")
+    }
+
+    function test_speaker_held_for_video_is_a_normal_state() {
+        press(Qt.Key_Down, 3)
+        compare(card().appId, "couchside")
+        const detail = findChild(card(), "appDetail")
+        verify(detail.text !== "Off while a video app is in front", "healthy: Sendspin is playing")
+        press(Qt.Key_Right, win.scenarios.findIndex(s => s.id === "speaker_held"))
+        compare(win.scenarios[win.current].id, "speaker_held")
+        compare(win.loadError, "")
+        compare(card().appId, "couchside")
+        compare(findChild(card(), "appDetail").text, "Off while a video app is in front")
+        verify(Qt.colorEqual(findChild(card(), "appDetail").color, Kirigami.Theme.disabledTextColor),
+               "a normal state, in the line's usual colour, not a fault")
     }
 
     function test_update_is_read_only_in_fixtures() {

@@ -1,9 +1,10 @@
+import json
 import logging
 from types import SimpleNamespace
 
 import pytest
 from bigscreen_bridge.diagnostics import Recorder
-from bigscreen_bridge.sendspin import SendspinMonitor, parse_sockets, read_port
+from bigscreen_bridge.sendspin import STATUSES, SendspinMonitor, parse_sockets, read_port
 
 HEADER = "  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode\n"
 LISTEN_V4 = "   0: 00000000:22E9 00000000:0000 0A 00000000:00000000 00:00000000 00000000  1000 0 1\n"
@@ -119,10 +120,58 @@ async def test_the_supervisor_status_file_is_passed_on(tmp_path):
     status.parent.mkdir(parents=True)
     status.write_text('{"state": "running", "exit_code": null, "build": "ed022c454f6f", "pid": 50}')
     state = await SendspinMonitor(root, proc).refresh()
-    assert state["supervisor"] == {"state": "running", "exit_code": None}
+    assert state["supervisor"] == {"state": "running", "exit_code": None, "reason": None}
     assert state["available"] is True
     status.write_text("[]")
     assert (await SendspinMonitor(root, proc).refresh())["supervisor"] is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("app", ["stremio", "flimmer", "vacuumtube"])
+async def test_a_speaker_held_for_video_is_its_own_status_not_a_fault(tmp_path, app):
+    root, proc = layout(tmp_path, log=b"Starting Sendspin daemon: tv\n")  # the daemon is off
+    status = root / ".local/state/couchside/sendspin.status"
+    status.write_text(json.dumps({"state": "held", "reason": app, "exit_code": None}))
+    monitor = SendspinMonitor(root, proc)
+    state = await monitor.refresh()
+    assert "held" in STATUSES
+    assert (state["status"], state["hold_reason"], state["available"]) == ("held", app, True)
+    assert state["supervisor"] == {"state": "held", "exit_code": None, "reason": app}
+    # Held wins over whatever the daemon's socket says while the supervisor stops it.
+    layout(tmp_path, {"tcp": LISTEN_V4 + PEER_V4})
+    assert (await monitor.refresh())["status"] == "held"
+    status.write_text(json.dumps({"state": "running", "reason": app}))
+    state = await monitor.refresh()
+    assert (state["status"], state["hold_reason"]) == ("connected", None)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("reason", "kept"),
+    [("x" * 80, "x" * 64), ("bad\nline", None), ("", None), (7, None), (None, None)],
+)
+async def test_the_hold_reason_is_short_printable_text(tmp_path, reason, kept):
+    root, proc = layout(tmp_path)
+    status = root / ".local/state/couchside/sendspin.status"
+    status.parent.mkdir(parents=True)
+    status.write_text(json.dumps({"state": "held", "reason": reason}))
+    state = await SendspinMonitor(root, proc).refresh()
+    assert (state["status"], state["hold_reason"], state["supervisor"]["reason"]) == ("held", kept, kept)
+
+
+@pytest.mark.asyncio
+async def test_held_reaches_the_snapshot_and_diagnostics_as_a_normal_state(bridge, tmp_path):
+    b, _ = bridge
+    root, proc = layout(tmp_path)
+    status = root / ".local/state/couchside/sendspin.status"
+    status.parent.mkdir(parents=True)
+    status.write_text('{"state": "held", "reason": "vacuumtube"}')
+    b.sendspin = SendspinMonitor(root, proc)
+    await b.sendspin.refresh()
+    snapshot = b.snapshot()
+    assert (snapshot["sendspin"]["status"], snapshot["sendspin"]["hold_reason"]) == ("held", "vacuumtube")
+    section = Recorder().to_dict(b)["sendspin"]
+    assert (section["status"], section["hold_reason"]) == ("held", "vacuumtube")
 
 
 @pytest.mark.asyncio
