@@ -19,6 +19,7 @@ from bigscreen_bridge.adapters import BridgeError
 from bigscreen_bridge.audio import AudioManager, identify_app, process_app_id
 from bigscreen_bridge.power import PowerManager, network_inventory
 from bigscreen_bridge.sendspin import SendspinMonitor
+from bigscreen_bridge.speaker_hold import SpeakerHold
 from dbus_next import MessageType, Variant
 
 # --- audio ------------------------------------------------------------------------------
@@ -637,6 +638,7 @@ def lifecycle(monkeypatch, tmp_path, unused_tcp_port_factory):
     monkeypatch.setattr(
         server, "SendspinMonitor", lambda: SendspinMonitor(root=tmp_path / "sendspin", proc=tmp_path / "proc")
     )
+    monkeypatch.setattr(server, "SpeakerHold", lambda: SpeakerHold(root=tmp_path / "sendspin"))
     config = tmp_path / "config.json"
     unused_tcp_port, tls_port = unused_tcp_port_factory(), unused_tcp_port_factory()  # never the same
     config.write_text(
