@@ -1,0 +1,575 @@
+{
+  "type": "state",
+  "protocol": 1,
+  "device_id": "3f2c9a1e-7b4d-4c55-9a0e-5d2f6b8c1a90",
+  "name": "Living Room TV",
+  "active_app": "stremio",
+  "available": true,
+  "apps": [
+    {
+      "id": "couchside",
+      "name": "Couchside",
+      "installed": true,
+      "running": true,
+      "capabilities": [
+        "focus"
+      ],
+      "state": "idle",
+      "content_types": [
+        "couchside_now_playing",
+        "couchside_search",
+        "couchside_track",
+        "couchside_album",
+        "couchside_artist",
+        "couchside_playlist"
+      ],
+      "browse": true,
+      "playback_owner": "music_assistant",
+      "ma_player_id": "sendspin-living-room",
+      "view": {
+        "type": "now_playing",
+        "id": ""
+      }
+    },
+    {
+      "id": "stremio",
+      "name": "Stremio TV",
+      "installed": true,
+      "running": true,
+      "capabilities": [
+        "focus",
+        "play",
+        "pause",
+        "stop",
+        "seek"
+      ],
+      "state": "playing",
+      "content_types": [
+        "stremio_movie",
+        "stremio_series",
+        "stremio_episode"
+      ],
+      "browse": true,
+      "hook_installed": true,
+      "control_available": true,
+      "media": {
+        "state": "playing",
+        "title": "Game of Thrones",
+        "type": "series",
+        "episode": "S01E02 — The Kingsroad",
+        "position": 1834,
+        "duration": 3360,
+        "poster": "https://images.metahub.space/poster/medium/tt0944947/img",
+        "updated_at": "2026-11-17T16:41:59.400Z",
+        "content_id": "tt0944947:1:2"
+      }
+    },
+    {
+      "id": "flimmer",
+      "name": "Flimmer",
+      "installed": true,
+      "running": false,
+      "capabilities": [
+        "focus"
+      ],
+      "state": "off",
+      "content_types": [
+        "flimmer_channel"
+      ],
+      "browse": true,
+      "hook_installed": true,
+      "control_available": false
+    },
+    {
+      "id": "vacuumtube",
+      "name": "VacuumTube",
+      "installed": true,
+      "running": true,
+      "capabilities": [
+        "focus",
+        "play",
+        "stop",
+        "seek",
+        "volume_set",
+        "volume_mute"
+      ],
+      "state": "paused",
+      "content_types": [
+        "youtube_video",
+        "youtube_playlist",
+        "youtube_search"
+      ],
+      "browse": false,
+      "hook_installed": true,
+      "control_available": true,
+      "media": {
+        "video_id": "M7lc1UVf-VE",
+        "title": "YouTube Developers Live: Embedded Web Player Customization",
+        "state": "paused",
+        "position": 312.4,
+        "duration": 1287,
+        "updated_at": "2026-11-17T16:41:59.200Z",
+        "thumbnail": "https://i.ytimg.com/vi/M7lc1UVf-VE/hqdefault.jpg",
+        "volume": 0.8,
+        "muted": false,
+        "output_volume": 0.8,
+        "content_id": "M7lc1UVf-VE",
+        "type": "video",
+        "poster": "https://i.ytimg.com/vi/M7lc1UVf-VE/hqdefault.jpg"
+      },
+      "view": {
+        "kind": "watch",
+        "video_id": "M7lc1UVf-VE"
+      }
+    }
+  ],
+  "power": {
+    "display": {
+      "supported": true,
+      "outputs": {
+        "HDMI-A-1": "on"
+      },
+      "display_on": true
+    },
+    "authorization": {
+      "suspend": "yes",
+      "shutdown": "yes",
+      "restart": "yes"
+    },
+    "capabilities": [
+      "screen_off",
+      "screen_on",
+      "lock_screen"
+    ],
+    "locked": false,
+    "system_state": "awake",
+    "network": [
+      {
+        "interface": "enp3s0",
+        "mac": "02:00:5e:10:00:01",
+        "hardware_wakeup": "enabled",
+        "wol_verified_suspend": false,
+        "wol_verified_poweroff": false
+      }
+    ],
+    "blocked": {
+      "suspend": [],
+      "shutdown": [],
+      "restart": []
+    }
+  },
+  "audio": {
+    "available": true,
+    "volume": 0.42,
+    "raw_volume": 0.42,
+    "muted": false,
+    "capabilities": [
+      "mute",
+      "unmute",
+      "set_volume"
+    ],
+    "streams": [
+      {
+        "index": 74,
+        "pid": 4388,
+        "app": "stremio",
+        "serial": "131",
+        "role": null,
+        "stream_active": true,
+        "producing_audio": null,
+        "muted": false,
+        "volume": 1.0
+      }
+    ]
+  },
+  "lights": {
+    "ledfx": {
+      "available": true,
+      "reason": null,
+      "service": "active",
+      "version": "2.1.9",
+      "paused": false,
+      "virtuals": [
+        {
+          "id": "tv-backlight",
+          "name": "tv-backlight",
+          "active": true,
+          "effect": "pitchSpectrum",
+          "effect_name": "Pitch Spectrum",
+          "brightness": 1.0,
+          "color": null
+        },
+        {
+          "id": "left-wall",
+          "name": "left-wall",
+          "active": true,
+          "effect": "magnitude",
+          "effect_name": "Magnitude",
+          "brightness": 0.8,
+          "color": null
+        },
+        {
+          "id": "lepre",
+          "name": "lepre",
+          "active": false,
+          "effect": null,
+          "effect_name": null,
+          "brightness": null,
+          "color": null
+        }
+      ],
+      "devices": {
+        "total": 7,
+        "online": 6,
+        "offline": [
+          "right-contoller"
+        ]
+      },
+      "scenes": [
+        {
+          "id": "blade-scene",
+          "name": "Blade Scene",
+          "active": true
+        }
+      ],
+      "effects": [
+        {
+          "type": "magnitude",
+          "name": "Magnitude"
+        },
+        {
+          "type": "pitchSpectrum",
+          "name": "Pitch Spectrum"
+        },
+        {
+          "type": "singleColor",
+          "name": "Single Color"
+        }
+      ]
+    },
+    "hyperhdr": {
+      "available": true,
+      "reason": null,
+      "service": "active",
+      "output": false,
+      "grabber": "V4L2:USB3. 0 captur",
+      "last_error": null,
+      "effects": [
+        "Candle",
+        "Rainbow swirl"
+      ],
+      "instances": [
+        {
+          "id": 0,
+          "name": "Tv backlight",
+          "running": true
+        },
+        {
+          "id": 1,
+          "name": "Right wall",
+          "running": true
+        },
+        {
+          "id": 2,
+          "name": "Left wall",
+          "running": false
+        }
+      ]
+    }
+  },
+  "sessions": [
+    {
+      "id": "app:stremio",
+      "app": "stremio",
+      "state": "playing",
+      "media": {
+        "state": "playing",
+        "title": "Game of Thrones",
+        "type": "series",
+        "episode": "S01E02 — The Kingsroad",
+        "position": 1834,
+        "duration": 3360,
+        "poster": "https://images.metahub.space/poster/medium/tt0944947/img",
+        "updated_at": "2026-11-17T16:41:59.400Z",
+        "content_id": "tt0944947:1:2"
+      },
+      "capabilities": [
+        "play",
+        "pause",
+        "stop",
+        "seek"
+      ],
+      "available": true,
+      "role": "video"
+    },
+    {
+      "id": "app:vacuumtube",
+      "app": "vacuumtube",
+      "state": "paused",
+      "media": {
+        "video_id": "M7lc1UVf-VE",
+        "title": "YouTube Developers Live: Embedded Web Player Customization",
+        "state": "paused",
+        "position": 312.4,
+        "duration": 1287,
+        "updated_at": "2026-11-17T16:41:59.200Z",
+        "thumbnail": "https://i.ytimg.com/vi/M7lc1UVf-VE/hqdefault.jpg",
+        "volume": 0.8,
+        "muted": false,
+        "output_volume": 0.8,
+        "content_id": "M7lc1UVf-VE",
+        "type": "video",
+        "poster": "https://i.ytimg.com/vi/M7lc1UVf-VE/hqdefault.jpg"
+      },
+      "capabilities": [
+        "play",
+        "stop",
+        "seek",
+        "volume_set",
+        "volume_mute"
+      ],
+      "available": true,
+      "role": "video"
+    }
+  ],
+  "paused_by_bridge": [],
+  "sendspin": {
+    "available": true,
+    "status": "held",
+    "listening": false,
+    "port": 8937,
+    "music_assistant_connected": false,
+    "server_address": null,
+    "pairing_code": null,
+    "pairing_error": null,
+    "server_name": null,
+    "player_id": "living-room",
+    "supervisor": {
+      "state": "held",
+      "exit_code": null,
+      "reason": "stremio"
+    },
+    "hold_reason": "stremio",
+    "last_log": "Starting Sendspin daemon: living-room",
+    "player": null,
+    "stream_active": false,
+    "auto_pause": null
+  },
+  "speaker_hold": {
+    "held": true,
+    "reason": "stremio"
+  },
+  "now_playing": {
+    "app": "stremio",
+    "state": "playing",
+    "source": "app",
+    "title": "Game of Thrones",
+    "image_url": "https://images.metahub.space/poster/medium/tt0944947/img",
+    "position": 1834,
+    "duration": 3360,
+    "updated_at": "2026-11-17T16:41:59.400Z"
+  },
+  "diagnostics": {
+    "schema": 1,
+    "generated_at": "2026-11-17T16:42:00.000Z",
+    "service": {
+      "version": "0.1.0",
+      "started_at": "2026-11-17T06:33:00.000Z",
+      "port": 8765,
+      "health": "ok"
+    },
+    "websocket": {
+      "clients": 1,
+      "last_connected_at": "2026-11-17T06:33:40.000Z",
+      "last_disconnected_at": null,
+      "last_disconnect_reason": null
+    },
+    "discovery": {
+      "enabled": true,
+      "announced": true,
+      "error": null,
+      "service_type": "_bigscreen-bridge._tcp",
+      "instance": "Living Room TV (3f2c9a1e)"
+    },
+    "mqtt": {
+      "configured": true,
+      "connected": true,
+      "broker": "mqtt.lan:1883",
+      "tls": false,
+      "commands_enabled": false,
+      "last_connected_at": "2026-11-17T06:33:20.000Z",
+      "last_error": null,
+      "failures": 0,
+      "retry_seconds": 5
+    },
+    "kwin": {
+      "ready": true,
+      "windows": 3,
+      "last_report_at": "2026-11-17T16:41:18.000Z"
+    },
+    "hooks": {
+      "couchside": {
+        "transport": "dbus",
+        "endpoint": "io.github.shreyasajj.Couchside.Control",
+        "enabled": true,
+        "reachable": true,
+        "ready": true,
+        "mode": "pushed",
+        "poll_reason": null,
+        "signal_source": "StateChanged",
+        "signals_received": 12,
+        "last_signal_at": "2026-11-17T16:35:32.000Z",
+        "last_read_at": "2026-11-17T16:41:54.000Z",
+        "last_read_ok": true,
+        "consecutive_failures": 0,
+        "last_error": null,
+        "music_assistant_ready": true
+      },
+      "stremio": {
+        "transport": "dbus",
+        "endpoint": "io.github.shreyasajj.StremioTV.Control",
+        "enabled": true,
+        "reachable": true,
+        "ready": true,
+        "mode": "pushed",
+        "poll_reason": null,
+        "signal_source": "StateChanged",
+        "signals_received": 58,
+        "last_signal_at": "2026-11-17T16:41:49.000Z",
+        "last_read_at": "2026-11-17T16:41:59.000Z",
+        "last_read_ok": true,
+        "consecutive_failures": 0,
+        "last_error": null
+      },
+      "flimmer": {
+        "transport": "dbus",
+        "endpoint": "io.github.jclsn.Flimmer.Control",
+        "enabled": true,
+        "reachable": false,
+        "ready": false,
+        "mode": "polled",
+        "poll_reason": "not_running",
+        "signal_source": "StateChanged",
+        "signals_received": 0,
+        "last_signal_at": null,
+        "last_read_at": "2026-11-17T16:41:54.000Z",
+        "last_read_ok": false,
+        "consecutive_failures": 18255,
+        "last_error": {
+          "code": "not_ready",
+          "message": "Flimmer control endpoint is unavailable",
+          "at": "2026-11-17T16:41:54.000Z"
+        },
+        "catalogue_loading": false,
+        "catalogue_loading_since": null,
+        "channels": null
+      },
+      "vacuumtube": {
+        "transport": "socket",
+        "endpoint": "$XDG_RUNTIME_DIR/bigscreen-bridge/vacuumtube.sock",
+        "enabled": true,
+        "reachable": true,
+        "ready": true,
+        "mode": "pushed",
+        "poll_reason": null,
+        "signal_source": "mpris",
+        "signals_received": 133,
+        "last_signal_at": "2026-11-17T16:41:52.500Z",
+        "last_read_at": "2026-11-17T16:41:53.700Z",
+        "last_read_ok": true,
+        "consecutive_failures": 0,
+        "last_error": null
+      }
+    },
+    "pairing": {
+      "active": false,
+      "reason": null,
+      "paired_clients": 1,
+      "last_paired_at": "2026-11-16T09:00:00.000Z",
+      "last_paired_name": "Home Assistant"
+    },
+    "mpris": [
+      {
+        "bus_name": "org.mpris.MediaPlayer2.chromium.instance5120",
+        "identity": "Chromium",
+        "desktop": null,
+        "app": "vacuumtube",
+        "state": "paused",
+        "role": "other",
+        "superseded_by": "app:vacuumtube"
+      }
+    ],
+    "sendspin": {
+      "available": true,
+      "status": "held",
+      "listening": false,
+      "port": 8937,
+      "music_assistant_connected": false,
+      "server_address": null,
+      "pairing_code": null,
+      "pairing_error": null,
+      "server_name": null,
+      "player_id": "living-room",
+      "supervisor": {
+        "state": "held",
+        "exit_code": null,
+        "reason": "stremio"
+      },
+      "hold_reason": "stremio",
+      "last_log": "Starting Sendspin daemon: living-room",
+      "auto_pause": null,
+      "last_auto_pause": null,
+      "log": [
+        "Starting Sendspin daemon: living-room"
+      ]
+    },
+    "commands": [
+      {
+        "id": "92043bae-64f7-5fc9-af09-60b2235a45ba",
+        "command": "pause",
+        "app": "vacuumtube",
+        "transport": "websocket",
+        "started_at": "2026-11-17T16:35:07.620Z",
+        "finished_at": "2026-11-17T16:35:08.000Z",
+        "ok": true,
+        "error_code": null,
+        "duration_ms": 380
+      },
+      {
+        "id": "292d545e-ff87-5d63-8c85-b67992751209",
+        "command": "open",
+        "app": "stremio",
+        "transport": "websocket",
+        "started_at": "2026-11-17T16:35:29.860Z",
+        "finished_at": "2026-11-17T16:35:32.000Z",
+        "ok": true,
+        "error_code": null,
+        "duration_ms": 2140
+      },
+      {
+        "id": "9216f280-3953-520f-a538-541908cd9e5a",
+        "command": "set_volume",
+        "app": null,
+        "transport": "websocket",
+        "started_at": "2026-11-17T16:39:59.905Z",
+        "finished_at": "2026-11-17T16:40:00.000Z",
+        "ok": true,
+        "error_code": null,
+        "duration_ms": 95
+      },
+      {
+        "id": "93b9e5a2-c397-5319-a9a9-8b4560314e68",
+        "command": "get_state",
+        "app": null,
+        "transport": "websocket",
+        "started_at": "2026-11-17T16:41:28.996Z",
+        "finished_at": "2026-11-17T16:41:29.000Z",
+        "ok": true,
+        "error_code": null,
+        "duration_ms": 4
+      }
+    ],
+    "warnings": []
+  },
+  "pairing": null
+}

@@ -4,8 +4,10 @@ Runs the bridge's own `Bridge`, `Pairing`, `Updates`, `StatusInterface`, `Pairin
 `ControlInterface` and `StatusSignal` on the session bus under org.bigscreen.Bridge, as
 `server.serve()` wires them, and the bridge's HTTP application (`/pair`) on loopback. Stand-ins
 only where the television would be needed: no KWin (one Stremio window), no MPRIS (a test
-interface says whether something plays), GitHub's release list on loopback, and a systemctl that
-records instead of starting the updater. Everything it writes is under --state, but the log.
+interface says whether something plays), GitHub's release list on loopback, a systemctl that
+records instead of starting the updater, and Couchside's supervisor, which here only records that
+it keeps Sendspin off for the bridge's speaker hold (Stremio is in front). Everything it writes is
+under --state, but the log.
 
     bridge_service.py --state DIR --calls FILE
 
@@ -25,7 +27,9 @@ from bigscreen_bridge import update
 from bigscreen_bridge.adapters import APPS
 from bigscreen_bridge.local import ControlInterface
 from bigscreen_bridge.pairing import Pairing
+from bigscreen_bridge.sendspin import SendspinMonitor
 from bigscreen_bridge.server import Bridge, application
+from bigscreen_bridge.speaker_hold import SpeakerHold
 from bigscreen_bridge.status import PATH, PairingInterface, StatusInterface, StatusSignal
 from bigscreen_bridge.update_control import Updates
 from dbus_next.aio import MessageBus
@@ -112,6 +116,16 @@ async def main():
     bridge.pairing = Pairing(state / "clients.json", changed=bridge.diagnostics.changed)
     bridge.sessions = Sessions()
     bridge.updates = Updates(config, installed="0.5.0", run=systemctl)
+    # The bridge holds the speaker off for Stremio; the supervisor answers as Couchside's does.
+    couchside = state / "couchside"
+    (couchside / ".local/state/couchside").mkdir(parents=True, exist_ok=True)
+    (state / "proc/net").mkdir(parents=True, exist_ok=True)
+    bridge.speaker_hold = SpeakerHold(root=couchside)
+    bridge.speaker_hold.update(bridge.active_app())
+    supervisor = {"state": "held", "reason": bridge.speaker_hold.state()["reason"]}
+    (couchside / ".local/state/couchside/sendspin.status").write_text(json.dumps(supervisor))
+    bridge.sendspin = SendspinMonitor(root=couchside, proc=state / "proc")
+    await bridge.sendspin.refresh()
     bus = await MessageBus().connect()
     status = StatusInterface(lambda: json.dumps(bridge.status()))
     bus.export(PATH, status)

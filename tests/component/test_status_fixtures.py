@@ -3,6 +3,7 @@
 import asyncio
 import json
 import logging
+import tempfile
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -11,8 +12,9 @@ from bigscreen_bridge.adapters import APPS, BridgeError
 from bigscreen_bridge.couchside import CouchsideHook
 from bigscreen_bridge.diagnostics import Recorder
 from bigscreen_bridge.flimmer import FlimmerHook
-from bigscreen_bridge.sendspin import SendspinMonitor
+from bigscreen_bridge.sendspin import SendspinMonitor, read_supervisor
 from bigscreen_bridge.server import Bridge
+from bigscreen_bridge.speaker_hold import SpeakerHold
 from bigscreen_bridge.stremio import StremioHook
 from bigscreen_bridge.vacuumtube import VacuumTubeHook
 
@@ -32,6 +34,11 @@ def reference():
     bridge.power, bridge.audio = SimpleNamespace(state={}), SimpleNamespace(state={})
     bridge.lights = SimpleNamespace(state={"ledfx": {}, "hyperhdr": {}}, enabled=True)
     bridge.sendspin = SendspinMonitor(root="/nonexistent", proc="/nonexistent")
+    with tempfile.TemporaryDirectory() as root:  # Couchside's supervisor record, all keys set
+        status = Path(root) / "sendspin.status"
+        status.write_text('{"state": "held", "exit_code": 0, "reason": "stremio"}')
+        bridge.sendspin.state["supervisor"] = read_supervisor(status)
+    bridge.speaker_hold = SpeakerHold(root="/nonexistent")
     bridge.installed = {app.flatpak for app in APPS}
     player = {
         "bus_name": "org.mpris.MediaPlayer2.x",

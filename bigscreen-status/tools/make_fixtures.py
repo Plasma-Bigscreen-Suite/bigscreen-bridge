@@ -37,6 +37,7 @@ from bigscreen_bridge.mqtt import settings as mqtt_settings  # noqa: E402
 from bigscreen_bridge.pairing import Pairing  # noqa: E402
 from bigscreen_bridge.sendspin import SendspinMonitor  # noqa: E402
 from bigscreen_bridge.server import Bridge  # noqa: E402
+from bigscreen_bridge.speaker_hold import SpeakerHold  # noqa: E402
 from bigscreen_bridge.stremio import StremioHook  # noqa: E402
 from bigscreen_bridge.vacuumtube import VacuumTubeHook  # noqa: E402
 
@@ -139,14 +140,17 @@ PROC_TCP = """  sl  local_address rem_address   st tx_queue rx_queue tr tm->when
 SENDSPIN_LOG = "Starting Sendspin daemon: living-room\n"
 
 
-def sendspin_monitor(listening=True):
-    """The real SendspinMonitor over files laid out as on the TV."""
+def sendspin_monitor(listening=True, held=None):
+    """The real SendspinMonitor over files laid out as on the TV. With `held` (the app in front),
+    Couchside's supervisor has the daemon off for the bridge's speaker hold, as it records it."""
     root = Path(tempfile.mkdtemp())
     (root / "proc/net").mkdir(parents=True)
     (root / "proc/net/tcp").write_text(PROC_TCP if listening else PROC_TCP.splitlines()[0] + "\n")
     log = root / "app/.local/state/couchside/sendspin.log"
     log.parent.mkdir(parents=True)
     log.write_text(SENDSPIN_LOG)
+    if held:
+        (log.parent / "sendspin.status").write_text(json.dumps({"state": "held", "reason": held}))
     monitor = SendspinMonitor(root=root / "app", proc=root / "proc")
     asyncio.run(monitor.refresh())
     return monitor
@@ -214,7 +218,7 @@ class World:
     """A fake bridge built from the real classes, plus a list of timed events to replay."""
 
     def __init__(self, windows, hooks, mpris, power, audio, paused_by_bridge=(), clients=1, installed=FLATPAK,
-                 paired=1):
+                 paired=1, held=None):
         self.clock = Clock()
         self.recorder = Recorder(clock=self.clock, monotonic=self.clock.monotonic)
         self.recorder.service["version"] = "0.1.0"   # the package version, pinned so fixtures stay stable
@@ -242,7 +246,12 @@ class World:
         bridge.power = SimpleNamespace(state=power)
         bridge.audio = SimpleNamespace(state=audio)
         bridge.lights = SimpleNamespace(state=copy.deepcopy(LIGHTS), enabled=True)
-        bridge.sendspin = sendspin_monitor()
+        bridge.sendspin = sendspin_monitor(listening=not held, held=held)
+        # The real SpeakerHold over the same Couchside directory; it places its hold only where the
+        # scenario says the supervisor has the speaker off.
+        bridge.speaker_hold = SpeakerHold(root=bridge.sendspin.root, clock=lambda: NOW.timestamp())
+        if held:
+            bridge.speaker_hold.update(bridge.active_app())
         # SessionController.refresh: native hooks first, then the MPRIS players they do not own.
         players, native = {}, set()
         for app in ("stremio", "flimmer", "vacuumtube"):
@@ -448,6 +457,12 @@ def scenarios():
     w.log(2.8, "bigscreen_bridge.server", logging.ERROR, "Request failed")
     yield ("command_burst", "Burst of failed commands",
            "An automation fired a run of invalid or unanswerable requests.", w)
+
+    # Sendspin off on purpose: no listener, no MPRIS player, no stream; Couchside's window stays.
+    w = World(**healthy(mpris=[chromium()], audio=audio(streams=("stremio",)), held="stremio"))
+    healthy_history(w)
+    yield ("speaker_held", "Speaker off for video",
+           "Stremio TV is in front, so the speaker is off and Music Assistant cannot start music on it.", w)
 
 
 def main():

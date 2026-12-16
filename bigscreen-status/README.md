@@ -139,6 +139,7 @@ comes from `requirements-tv.txt`; CI runs that in the bridge's integration level
 | `ha_disconnected.json` | No WebSocket clients for three minutes (heartbeat timeout). |
 | `command_burst.json` | Nine failed commands in 15 s; the bridge logged the burst at the fifth. |
 | `unpaired.json` | Nothing has paired yet, so the Pairing card shows a code. |
+| `speaker_held.json` | Stremio is in front, so the bridge holds the speaker off: Sendspin's status is `held` and the Couchside card says "Off while a video app is in front", a normal state. |
 
 `fixtures/index.json` sets the order, titles and one-line summaries.
 
@@ -171,8 +172,8 @@ The full schema is in [docs/protocol.md](../docs/protocol.md#diagnostics); the
 recording is `bigscreen-bridge/src/bigscreen_bridge/diagnostics.py`. What the screen
 takes from the snapshot: `available`, `active_app`, `apps[].installed`, `running`,
 `hook_installed`, `control_available`, `state`, `media`, `view`, `playback_owner`,
-`ma_player_id`, `power.display`, `audio.volume`, `audio.muted`, `audio.streams` and
-`sessions[]`.
+`ma_player_id`, `power.display`, `audio.volume`, `audio.muted`, `audio.streams`,
+`sessions[]` and `sendspin.status` (only `held`, on the Couchside card).
 
 Where the built bridge differs from the mock's proposal:
 
