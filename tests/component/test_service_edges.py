@@ -16,6 +16,7 @@ import pytest
 from bigscreen_bridge import audio as audio_module
 from bigscreen_bridge import open_link, server, update
 from bigscreen_bridge.adapters import BridgeError
+from bigscreen_bridge.app_volumes import AppVolumes
 from bigscreen_bridge.audio import AudioManager, identify_app, process_app_id
 from bigscreen_bridge.power import PowerManager, network_inventory
 from bigscreen_bridge.sendspin import SendspinMonitor
@@ -628,6 +629,9 @@ def lifecycle(monkeypatch, tmp_path, unused_tcp_port_factory):
     # Stand-ins for PipeWire, the display, and Sendspin's files, so a test run never reads
     # the machine's own audio, screen or apps.
     monkeypatch.setattr(server, "AudioManager", lambda: AudioManager(Runner(), wpctl="wpctl", pactl="pactl"))
+    monkeypatch.setattr(
+        server, "AppVolumes", lambda enabled: AppVolumes(enabled, runner=Runner(), pactl="pactl")
+    )
     monkeypatch.setattr(
         server,
         "PowerManager",
