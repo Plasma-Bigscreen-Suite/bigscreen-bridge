@@ -23,6 +23,7 @@ from dbus_next import BusType
 from dbus_next.aio import MessageBus
 
 from .adapters import APPS, BridgeError
+from .app_volumes import AppVolumes
 from .audio import AudioManager
 from .autopause import MusicAutoPause
 from .component_commands import COMMANDS as COMPONENT_COMMANDS
@@ -217,6 +218,7 @@ class Bridge:
         self.sendspin = None
         self.auto_pause = None
         self.speaker_hold = None  # Couchside's speaker held off for video (SpeakerHold); set by serve()
+        self.app_volumes = None  # application streams back at 100% (AppVolumes); set by serve()
         self.components = None  # Glance, Ambient and Assist; set by serve()
         self.updates = None  # manual updates (update_control.Updates); set by serve()
         self.local_cache = OrderedDict()  # request ids of org.bigscreen.Bridge.Control
@@ -389,6 +391,14 @@ class Bridge:
                 paused = True
                 LOG.info("Paused Sendspin because %s came to the front", active)
         return self.speaker_hold.update(active) or paused
+
+    async def check_app_volumes(self):
+        """Put application streams back at 100% when due; the names of those it changed."""
+        if not self.app_volumes:
+            return []
+        assist = self.components.state("assist") if self.components is not None else None
+        streams = (self.audio.state.get("streams") if self.audio else None) or []
+        return await self.app_volumes.check(assist, streams)
 
     def sendspin_player(self):
         """Sendspin's MPRIS player (state and music metadata), or None while it has none."""
@@ -1048,6 +1058,7 @@ async def serve(config_path, diagnostics=None):
         bridge.lights = Lights(config, wm.bus, system_bus, user=getpass.getuser())
         bridge.sendspin = SendspinMonitor()
         bridge.speaker_hold = SpeakerHold()
+        bridge.app_volumes = AppVolumes(config.get("reset_app_volumes", True))
         bridge.auto_pause = MusicAutoPause(
             Path(config_path).parent / "sendspin.json", config.get("pause_music_for_video", True)
         )
@@ -1122,6 +1133,11 @@ async def serve(config_path, diagnostics=None):
                         wake.set()  # read the paused state at once
                 except Exception as exc:  # never let the pause stop state updates
                     LOG.warning("Music auto-pause failed: %s", type(exc).__name__)
+                try:
+                    # The first pass is the start; Assist's state is read every pass, streams every 10 s.
+                    await bridge.check_app_volumes()
+                except Exception as exc:  # never let volumes stop state updates
+                    LOG.warning("Application volumes failed: %s", type(exc).__name__)
                 if previous != significant(bridge.snapshot()):
                     await bridge.notify()
                 with contextlib.suppress(TimeoutError):

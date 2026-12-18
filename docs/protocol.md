@@ -605,6 +605,30 @@ default applies), checked like any other: a key is at most 64 characters of `[a-
 most 500 characters without control characters, so the integration shortens a long timer name
 itself.
 
+### Application volumes
+
+The TV's loudness is set on the TV or receiver and on the default sink, so every application's
+own playback stream (a PulseAudio sink input) belongs at 100%. While Assist listens it turns
+other sound down, and WirePlumber can remember that lower level as the program's volume for its
+next stream. As a safety net the bridge (`bigscreen_bridge/app_volumes.py`) sets every stream
+that is not at 100% to 100% (`pactl set-sink-input-volume <index> 100%`):
+
+- once when the bridge starts (so after the computer restarts), every stream;
+- each time Assist's `state` goes back to `idle` from any other state, every stream;
+- for a stream the bridge sees for the first time, that stream only. New streams are noticed
+  from the stream listing the bridge reads every 10 s, so it can take up to 10 s.
+
+It never acts while Assist's state is anything but `idle`: Assist is turning sound down then.
+What is due, a stream first seen during a turn included, waits until Assist is idle again. An
+Assist that is not on the bus counts as idle. It changes only the volume of playback streams:
+never their mute, never the default sink and never a recording stream; a stream already at
+100% gets no command. It does not keep forcing: a volume changed by hand in between stays until
+the next of those moments. One line is logged at INFO when it changes something, with the
+number of streams and the applications' names. Without `pactl` it logs that once and does
+nothing; a `pactl` that fails is logged once per run of failures, and a listing that failed is
+tried again after 30 s. It is on by default; `"reset_app_volumes": false` in `config.json`
+turns it off (restart the bridge after changing it). Nothing in the snapshot changes.
+
 ## Media interruptions
 
 An overlay, the screensaver, the assistant or Home Assistant can pause what is playing

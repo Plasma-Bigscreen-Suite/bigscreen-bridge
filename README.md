@@ -53,6 +53,13 @@ been tested against stand-in components, not yet with the components on a TV.
 How an overlay comes, changes and goes (and why it went) is described in
 [An overlay's life](docs/protocol.md#an-overlays-life).
 
+The TV's loudness is set on the TV or receiver and on the default sink, so the bridge keeps
+each application's own playback stream at 100%: at start, whenever Assist goes back to idle,
+and for each new stream, it sets any stream that is not at 100% to 100% (never while Assist is
+listening or answering, and never a stream's mute). A volume changed by hand in between stays
+until the next of those moments. `"reset_app_volumes": false` in `config.json` turns this off;
+see [Application volumes](docs/protocol.md#application-volumes).
+
 ## Install the KDE bridge
 
 Requirements: Plasma 6 graphical user session, Flatpak, Python >=3.12 with venv

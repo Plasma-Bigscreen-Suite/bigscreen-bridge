@@ -103,7 +103,11 @@ async def test_the_polling_loop_survives_failures_and_shutdown_closes_clients(li
             await release.wait()
             raise RuntimeError("sendspin log unreadable")
 
-    attempts, holds = [], []
+    attempts, holds, volumes = [], [], []
+
+    async def check_app_volumes(self):
+        volumes.append(1)
+        raise RuntimeError("unexpected")
 
     async def check_speaker_hold(self):
         holds.append(1)
@@ -128,6 +132,7 @@ async def test_the_polling_loop_survives_failures_and_shutdown_closes_clients(li
     monkeypatch.setattr(server, "SendspinMonitor", lambda: Sendspin(root=tmp / "sendspin", proc=tmp / "proc"))
     monkeypatch.setattr(server.Bridge, "check_auto_pause", check_auto_pause)
     monkeypatch.setattr(server.Bridge, "check_speaker_hold", check_speaker_hold)
+    monkeypatch.setattr(server.Bridge, "check_app_volumes", check_app_volumes)
     monkeypatch.setattr(server, "MqttLink", Link)
     config = json.loads(lifecycle.config.read_text())
     config["mqtt"] = {"host": "broker.invalid"}
@@ -159,6 +164,7 @@ async def test_the_polling_loop_survives_failures_and_shutdown_closes_clients(li
     assert "State refresh failed: RuntimeError (unexpected)" in warnings
     assert "Music auto-pause failed: RuntimeError" in warnings
     assert "Speaker hold failed: RuntimeError" in warnings and len(holds) >= 2
+    assert "Application volumes failed: RuntimeError" in warnings and len(volumes) >= 2
     assert lifecycle.kwin.closed and lifecycle.system.disconnected
 
 
