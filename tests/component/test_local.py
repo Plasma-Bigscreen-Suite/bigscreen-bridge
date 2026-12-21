@@ -346,3 +346,15 @@ async def test_local_commands_are_recorded_with_their_transport(local, recorder)
     assert [(row["command"], row["transport"]) for row in recorder.to_dict(b)["commands"]] == [
         ("get_state", "local")
     ]
+
+
+async def test_couchloom_cast_may_guard_while_its_name_is_on_the_bus(local, peers):
+    b, _, call = local
+    reply = await call("Interruptions", "Guard", "cast", "surface incoming_cast")
+    assert reply.error_name == "org.bigscreen.Bridge.Error.UnknownOwner"
+    cast = await start(b, peers, "cast")
+    guard = (await call("Interruptions", "Guard", "cast", "surface incoming_cast")).body[0]
+    assert b.sessions.interruptions[guard]["owner"] == "cast"
+    assert b.sessions.mpris.calls == []  # a guard pauses nothing
+    cast.stop()  # the receiver went away: its guard ends by itself
+    await until(lambda: guard not in b.sessions.interruptions)

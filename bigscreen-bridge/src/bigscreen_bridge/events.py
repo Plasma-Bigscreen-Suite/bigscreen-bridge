@@ -123,7 +123,14 @@ def _glance(previous, current):
     return events
 
 
-DERIVE = {"glance": _glance, "ambient": _ambient, "assist": _assist}
+DERIVE = {
+    "glance": _glance,
+    "ambient": _ambient,
+    "assist": _assist,
+    # Couchloom Cast: only its arrival and departure. What it plays is in its state, and the
+    # application's own player reports the playback; an event would only repeat them.
+    "cast": lambda previous, current: [],
+}
 
 
 def derive(previous, current):

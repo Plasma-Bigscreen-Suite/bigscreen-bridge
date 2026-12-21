@@ -19,7 +19,7 @@ import uuid
 from .adapters import VIDEO_APPS, BridgeError
 
 LOG = logging.getLogger(__name__)
-OWNERS = ("glance", "ambient", "assist", "home_assistant")
+OWNERS = ("glance", "ambient", "assist", "cast", "home_assistant")
 EXPIRY = 6 * 3600  # seconds after which an interruption is dropped without resuming anything
 BEGIN_DEADLINE = 1.0  # seconds `begin` waits for its pauses before it answers anyway
 REASON_LIMIT = 128

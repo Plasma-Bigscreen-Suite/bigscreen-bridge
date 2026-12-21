@@ -1,4 +1,5 @@
-"""Glance, Ambient and Assist: components that speak the adapter contract on the session bus.
+"""Glance, Ambient, Assist and Couchloom Cast: components that speak the adapter contract on the
+session bus.
 
 Each one owns `org.bigscreen.<Name>` for as long as its service runs and answers `get_state`
 with `protocol`, `component`, `state`, `ready` and `capabilities`. The bridge reports a
@@ -14,14 +15,16 @@ from dbus_next import Message, MessageType
 from .adapters import BridgeError
 from .hooks import DBusHook
 
-NAMES = ("glance", "ambient", "assist")
+NAMES = ("glance", "ambient", "assist", "cast")
 STATES = {
     "glance": ("idle", "passive", "interactive", "fullscreen"),
     "ambient": ("idle", "active"),
     "assist": ("idle", "wake", "listening", "processing", "responding", "executing", "error"),
+    # Couchloom Cast (org.bigscreen.Cast): its receiver, and what it has opened in an application.
+    "cast": ("idle", "starting", "degraded", "opening", "ready", "playing", "paused"),
 }
 STATE_LIMIT = 16384  # bytes of JSON
-FEATURES = ["components", "events", "interruptions", "overlay_lifecycle"]
+FEATURES = ["cast", "components", "events", "interruptions", "overlay_lifecycle"]
 
 
 class ComponentHook(DBusHook):
