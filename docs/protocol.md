@@ -183,25 +183,61 @@ While Couchside is installed (or Sendspin is found), the snapshot carries:
 
 ```json
 "sendspin": {"available", "status", "listening", "port", "music_assistant_connected",
-             "server_address", "server_name", "player_id", "pairing_code", "pairing_error",
-             "supervisor": {"state", "exit_code", "reason"} | null, "hold_reason", "last_log",
+             "server_address", "connection": "dial" | "listen", "server_name", "player_id",
+             "pairing_code", "pairing_error",
+             "supervisor": {"state", "exit_code", "reason", "mode", "server", "connected"} | null,
+             "hold_reason", "last_log",
              "player": {"state", "media"} | null, "stream_active": true | false | null,
              "auto_pause": true | false | null}
 ```
 
+**Couchside's `sendspin.status`.** The supervisor rewrites this JSON object whenever
+one of its values changes:
+
+```json
+{"state": "running" | "restarting" | "held" | "stopped", "exit_code": <int> | null,
+ "build", "pid", "updated", "reason": "<app>" | null,
+ "mode": "dial" | "listen" | null, "server": "ws://192.0.2.10:8927/sendspin" | null,
+ "connected": true | false | null}
+```
+
+`mode` is how the running daemon reaches Music Assistant: `dial` when it connects out
+to `server` (`sendspin daemon --url ...`), `listen` when Music Assistant connects to
+the port; `null` while stopped or held. `server` is the URL dialled (`null` when
+listening) and `connected` whether a server is connected right now (`null` when
+Couchside cannot tell). Older Couchside versions write none of the three. The bridge
+keeps `state` (at most 32 characters), an integer `exit_code`, `reason` (below), `mode`
+when it is `dial` or `listen`, `server` when it is a `ws://` or `wss://` URL of at most
+256 printable ASCII characters with no spaces or user name, an IP or a valid host name
+and a port in range, and a boolean `connected`; any other value is `null`. `build`,
+`pid` and `updated` are not passed on.
+
+`connection` is `dial` when `mode` is `dial` with a valid `server`, and `listen`
+otherwise, including with an older Couchside or a value the bridge rejected; then
+everything is read from the port, as before. While dialling, nothing listens on the
+port, so `listening` is `false` and does not mean the daemon is down: the daemon is up
+while the supervisor's `state` is `running`, `music_assistant_connected` is
+`connected` (when it is `null`, whether there is an established connection to the
+server's port, and to its address when `server` names an IP), and `server_address` is
+the host in `server`. While listening, `server_address` is the address of the
+connected Music Assistant.
+
 `status` is `held` (Couchside's supervisor keeps the daemon off for the bridge's
 speaker hold, below; a normal state, not a fault, shown as "Off while a video app is in
 front"; `hold_reason` is then the app in front), `not_running` (nothing listens on the
-port), `pairing_failed`, `pairing_required` (a code was logged since the daemon started
+port, or, while dialling, the supervisor's `state` is not `running`),
+`pairing_failed`, `pairing_required` (a code was logged since the daemon started
 and no server was admitted after it), `connected` (Music Assistant has a connection
-open) or `waiting_for_server`. `held` comes from the supervisor's `sendspin.status`
-(`"state": "held"`, with its `reason`: at most 64 printable characters, else `null`)
-and wins over what the port shows; `hold_reason` is `null` in every other status. `player` is Sendspin's MPRIS player; for it alone `media` also
+open) or `waiting_for_server`, in that order in both modes. `held` comes from the
+supervisor's `sendspin.status` (`"state": "held"`, with its `reason`: at most 64
+printable characters, else `null`) and wins over what the port shows; `hold_reason`
+is `null` in every other status. `player` is Sendspin's MPRIS player; for it alone `media` also
 keeps `artist`, `album`, `album_artist`, `genre` and an `http(s)` `image_url` when they
 are sent (Sendspin 9 sends title, artist, album and length only). Sendspin reports
 `Stopped` for a pause, so with a track loaded its state is `paused`.
 `stream_active` is its PipeWire stream. The bridge logs when Sendspin starts or
-stops listening and when Music Assistant connects or disconnects.
+stops listening or dialling Music Assistant, and when Music Assistant connects or
+disconnects.
 
 **Pausing music for video.** When a player other than Couchside's *starts* playing
 (a native app, or any MPRIS player) while Sendspin plays, the bridge calls MPRIS

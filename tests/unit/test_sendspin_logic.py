@@ -2,7 +2,7 @@
 
 from bigscreen_bridge.mpris import media_state
 from bigscreen_bridge.now_playing import choose
-from bigscreen_bridge.sendspin import parse_log
+from bigscreen_bridge.sendspin import parse_log, parse_remote, parse_server
 from bigscreen_bridge.server import significant
 
 
@@ -54,6 +54,36 @@ def test_log_pairing_state_since_the_last_start():
     )
     assert parse_log(text + "\nStarting Sendspin daemon: tv")["pairing"] is None
     assert len(parse_log("\n".join(f"line {n}" for n in range(50)))["lines"]) == 20
+
+
+def test_the_server_url_couchside_dials():
+    assert parse_server("ws://192.0.2.10:8927/sendspin") == ("192.0.2.10", 8927, "192.0.2.10")
+    assert parse_server("wss://Music.Example/sendspin") == ("music.example", 443, None)
+    assert parse_server("ws://music.example/sendspin") == ("music.example", 80, None)
+    assert parse_server("ws://[2001:db8::a]:8927/sendspin") == ("2001:db8::a", 8927, "2001:db8::a")
+    assert parse_server("ws://[::ffff:192.0.2.10]:8927/") == ("::ffff:192.0.2.10", 8927, "192.0.2.10")
+    bad = ["ws://", "tcp://192.0.2.10:8927", "ws://192.0.2.10:65536/", "ws://a b/", "ws://x@192.0.2.10/"]
+    bad += ["ws://a..b/", "ws://" + "a" * 300, "ws://192.0.2.10:8927/\x00", None, 8927, ""]
+    for url in bad:
+        assert parse_server(url) is None, url
+
+
+HEADER = "  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode\n"
+
+
+def test_established_connections_out_to_a_port():
+    table = HEADER + (
+        "   0: 0B02000A:D3A4 0A0200C0:22DF 01 0 0 0 1000 0 1\n"  # 192.0.2.10:8927
+        "   1: 0B02000A:D3A5 0B0200C0:22DF 01 0 0 0 1000 0 2\n"  # 192.0.2.11:8927
+        "   2: 0B02000A:D3A6 0A0200C0:22DF 0A 0 0 0 1000 0 3\n"  # not established
+        "   3: 0B02000A:D3A7 0A0200C0:1F90 01 0 0 0 1000 0 4\n"  # another port
+        "   4: short line\n"
+        "   5: 0B02000A:D3A8 zz:22DF 01 0 0 0 1000 0 5\n"
+        "   6: 0B02000A:D3A9 nocolon 01 0 0 0 1000 0 6\n"
+    )
+    assert parse_remote(table, 8927) == ["192.0.2.10", "192.0.2.11"]
+    assert parse_remote(table, 8927, "192.0.2.10") == ["192.0.2.10"]
+    assert parse_remote(table, 8927, "192.0.2.99") == []
 
 
 def app(app_id, state=None, **media):

@@ -340,6 +340,7 @@
     "port": 8937,
     "music_assistant_connected": false,
     "server_address": null,
+    "connection": "listen",
     "pairing_code": null,
     "pairing_error": null,
     "server_name": null,
@@ -347,7 +348,10 @@
     "supervisor": {
       "state": "held",
       "exit_code": null,
-      "reason": "stremio"
+      "reason": "stremio",
+      "mode": null,
+      "server": null,
+      "connected": null
     },
     "hold_reason": "stremio",
     "last_log": "Starting Sendspin daemon: living-room",
@@ -506,6 +510,7 @@
       "port": 8937,
       "music_assistant_connected": false,
       "server_address": null,
+      "connection": "listen",
       "pairing_code": null,
       "pairing_error": null,
       "server_name": null,
@@ -513,7 +518,10 @@
       "supervisor": {
         "state": "held",
         "exit_code": null,
-        "reason": "stremio"
+        "reason": "stremio",
+        "mode": null,
+        "server": null,
+        "connected": null
       },
       "hold_reason": "stremio",
       "last_log": "Starting Sendspin daemon: living-room",
