@@ -25,6 +25,8 @@ OVERLAY_KEYS = {"glance_overlay", "glance_dismiss_camera", "glance_expand_camera
 CAMERA_BUTTONS = {"glance_dismiss_camera", "glance_expand_camera"} & OVERLAY_KEYS  # only with a camera
 # An integration with Ambient's scenery select and footage sensor (the Ambient release after 0.5.0).
 SCENERY = "scenery" in getattr(components, "AMBIENT_SELECTS", {})
+# An integration with the Couchloom Cast entities (an older checkout has none).
+CAST = "cast" in components.NAMES
 PLATFORMS = (
     "switch",
     "select",
@@ -116,6 +118,17 @@ if NEWER:
     for _name, _keys in NEWER_KEYS.items():
         KEYS[_name] |= _keys
 KEYS["glance"] |= OVERLAY_KEYS
+# Couchloom Cast's view for Home Assistant (contracts.md section 14), shared, with stopping allowed.
+STATES["cast"] = {
+    "component": "cast",
+    "state": "playing",
+    "capabilities": ["get_state", "send", "enqueue", "stop"],
+    "enabled": True,
+    "now_playing": {"private": False, "status": "playing", "media_type": "video", "player": "vacuumtube"},
+    "queue_length": 2,
+    "controls": ["stop"],
+    "cec": {"connected": True, "tv_power": "on", "active_source": "self"},
+}
 
 
 def recorder(b):
@@ -431,7 +444,7 @@ CAMERA_SELECT = getattr(components, "CameraSelect", None)
 
 
 async def test_every_entity_has_a_translated_name(coordinator):
-    with_components(coordinator, "glance", "ambient", "assist")
+    with_components(coordinator, "glance", "ambient", "assist", *(("cast",) if CAST else ()))
     # A Glance that shows cameras, so the camera select is there too.
     data = copy.deepcopy(coordinator.data)
     data["components"]["glance"].update(capabilities=["show"], experiences=[{"id": "camera"}])
@@ -465,6 +478,7 @@ async def test_every_entity_has_a_translated_name(coordinator):
             "ambient_style",
             "assist_wake_word_mode",
             "glance_overlay",
+            "cast_state",
         ) or (
             platform == "select"
             and key.removeprefix("ambient_") in getattr(components, "AMBIENT_SELECTS", ())
@@ -639,3 +653,24 @@ async def test_the_newer_controls_reach_the_real_bridge_and_a_refusal_is_transla
     with pytest.raises(HomeAssistantError) as caught:
         await found["ambient_text_color"].async_select_option("dim")
     assert caught.value.translation_key
+
+
+@pytest.mark.skipif(not CAST, reason="an integration without the Couchloom Cast entities")
+async def test_couchloom_cast_entities_read_its_view_and_stop_through_the_real_bridge(coordinator, bridge):
+    b, _ = bridge
+    with_components(coordinator, "cast")
+    found, _ = await set_up(coordinator)
+    assert set(found) == {"cast_state", "cast_queue", "cast_active", "cast_stop", "cast_events"}
+    assert found["cast_state"].native_value == "playing" and found["cast_queue"].native_value == 2
+    assert found["cast_state"].extra_state_attributes["player"] == "vacuumtube"
+    sent = recorder(b)
+    await found["cast_stop"].async_press()
+    assert sent == [{"command": "cast_stop"}]
+    data = copy.deepcopy(coordinator.data)
+    data["components"]["cast"].update(
+        now_playing={"private": True, "status": "playing", "title": "leaked"}, controls=[]
+    )
+    coordinator.async_set_updated_data(data)
+    attributes = found["cast_state"].extra_state_attributes
+    assert attributes["private"] is True and attributes["title"] is None and attributes["player"] is None
+    assert not found["cast_stop"].available

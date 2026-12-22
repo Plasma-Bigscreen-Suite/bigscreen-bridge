@@ -546,7 +546,7 @@ sections 1 to 6). The snapshot gains two keys:
   owner and its last `get_state` was valid: `protocol` 1, the right `component`, a known
   `state`, a boolean `ready`, `capabilities` a list of strings, and at most 16 KiB of
   JSON. Anything else counts as absent. A component that leaves the bus disappears at once.
-- `features`: `["components", "events", "interruptions", "overlay_lifecycle"]`.
+- `features`: `["cast", "components", "events", "interruptions", "overlay_lifecycle"]`.
 
 Both keys are new; a client that does not know them ignores them. Component state
 carries no clock, so a change in it is always pushed.
@@ -665,6 +665,40 @@ nothing; a `pactl` that fails is logged once per run of failures, and a listing 
 tried again after 30 s. It is on by default; `"reset_app_volumes": false` in `config.json`
 turns it off (restart the bridge after changing it). Nothing in the snapshot changes.
 
+### Couchloom Cast
+
+Couchloom Cast's receiver (`couchloom-castd`) is a fourth component, `cast`, on
+`org.bigscreen.Cast` at `/org/bigscreen/Cast`, with the same contract. The snapshot's `features`
+lists `cast` for a bridge that knows it; `components.cast` is present while the receiver runs.
+
+Its `State` and `state` are `idle`, `starting`, `degraded`, `opening`, `ready`, `playing` or
+`paused`. Its `get_state` is a redacted view made for Home Assistant: `enabled` (false until the
+television's owner shares Couchloom Cast with Home Assistant; then nothing else is reported),
+`now_playing` (`null`, `{"private": true, "status"}` for a private session, or `{"private": false,
+"status", "media_type", "player", "live", "duration", "sender_role", "title"?, "source"?}`),
+`queue_length`, `queue_paused`, `controls` (what Home Assistant may use for what plays now),
+`volume_mode`, `cec` (`connected`, `tv_power`, `active_source`) and `pending_requests`. Never a
+sender's name or device, a media reference, artwork, a position, an id or anything of a private
+session. `player` is the application's id (`vacuumtube`, `stremio`, `couchside`, `direct`...):
+the playback itself is the application's player in this snapshot, so a client creates no second
+media player for it.
+
+| Bridge command | Cast command | Arguments |
+| --- | --- | --- |
+| `cast_send` | `send` | `url` (http or https), `action` optional `play_now` or `ask`, `start_time` optional seconds 0 to 172800 |
+| `cast_enqueue` | `enqueue` | `url` |
+| `cast_stop` | `stop` | none |
+| `cast_control` | `control` | `action`: `play`, `pause`, `next` or `previous` |
+
+`capabilities` lists only the commands the owner allows Home Assistant; the receiver applies the
+interruption rule set for Home Assistant (a `play_now` may become `ask` or a queue entry) and its
+own checks. A repeated request id returns the first reply and casts nothing again. Events: only
+`component_available` and `component_unavailable`.
+
+Couchloom Cast may hold an interruption as `cast` (below): it guards the player while its TV app
+shows a decision over another application, and the bridge's `Control` `focus` gives the focus
+back afterwards.
+
 ## Media interruptions
 
 An overlay, the screensaver, the assistant or Home Assistant can pause what is playing
@@ -712,7 +746,7 @@ Three more interfaces sit at `/org/bigscreen/Bridge` on the name `org.bigscreen.
 | `org.bigscreen.Bridge.Control` | `Execute(s request) → s reply` | allow-listed commands |
 | `org.bigscreen.Bridge.Requests` | `Glance(s request) → s reply` | a camera request for Home Assistant |
 
-`Begin` and `Guard` take an `owner` of `glance`, `ambient` or `assist` (else the D-Bus
+`Begin` and `Guard` take an `owner` of `glance`, `ambient`, `assist` or `cast` (else the D-Bus
 error `org.bigscreen.Bridge.Error.InvalidOwner`) whose name is on the bus (else
 `org.bigscreen.Bridge.Error.UnknownOwner`), and a `reason` of at most 128 characters
 (control characters are removed). They reply within a second, also while the bridge

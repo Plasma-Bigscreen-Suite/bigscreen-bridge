@@ -1,4 +1,4 @@
-"""A private session bus and stand-ins for Glance, Ambient and Assist on it.
+"""A private session bus and stand-ins for Glance, Ambient, Assist and Couchloom Cast on it.
 
 The bus is a `dbus-daemon` of its own with no service activation, so a test can never reach,
 or start, anything on the session bus of the machine it runs on.
@@ -105,6 +105,29 @@ STATES = {
         "partial_transcription": False,
         "last_outcome": None,
         "mode": None,
+    },
+    # Couchloom Cast's redacted view for Home Assistant (couchloom-cast integrations/redact.py).
+    "cast": {
+        "state": "playing",
+        "capabilities": ["get_state", "send", "enqueue", "stop", "control"],
+        "enabled": True,
+        "now_playing": {
+            "private": False,
+            "status": "playing",
+            "media_type": "youtube_video",
+            "player": "vacuumtube",
+            "live": False,
+            "duration": 2707.0,
+            "sender_role": "device",
+            "title": "Alpine Light",
+            "source": "YouTube",
+        },
+        "queue_length": 3,
+        "queue_paused": False,
+        "controls": ["pause", "stop"],
+        "volume_mode": "step",
+        "cec": {"connected": True, "tv_power": "on", "active_source": True},
+        "pending_requests": 0,
     },
 }
 

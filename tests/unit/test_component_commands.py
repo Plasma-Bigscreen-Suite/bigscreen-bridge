@@ -7,7 +7,7 @@ from bigscreen_bridge.adapters import BridgeError
 from bigscreen_bridge.component_commands import COMMANDS, refused_origin, validate, validate_request
 from component_peers import state_of
 
-STATES = {name: state_of(name) for name in ("glance", "ambient", "assist")}
+STATES = {name: state_of(name) for name in ("glance", "ambient", "assist", "cast")}
 URL = "https://ha.example:8123/api/camera_proxy_stream/camera.front_door?authSig=x"
 SOURCES = [
     {"kind": "hls", "url": "https://ha.example:8123/api/hls/t/master_playlist.m3u8"},
@@ -75,6 +75,10 @@ def test_every_bridge_command_maps_to_its_component():
         "assist_cancel": ("assist", "cancel"),
         "assist_set_wake_word": ("assist", "set_wake_word"),
         "assist_set_muted": ("assist", "set_muted"),
+        "cast_send": ("cast", "send"),
+        "cast_enqueue": ("cast", "enqueue"),
+        "cast_stop": ("cast", "stop"),
+        "cast_control": ("cast", "control"),
     }
 
 
@@ -191,6 +195,12 @@ VALID = [
     ("assist_set_wake_word", {"enabled": True, "mode": "home_assistant"}),
     ("assist_set_wake_word", {"enabled": False, "mode": "off"}),
     ("assist_set_muted", {"muted": True}),
+    ("cast_send", {"url": "https://www.youtube.com/watch?v=x&t=734"}),
+    ("cast_send", {"url": "https://youtu.be/x", "action": "play_now", "start_time": 734}),
+    ("cast_send", {"url": "http://media.example/a.mp4", "action": "ask", "start_time": 0.5}),
+    ("cast_enqueue", {"url": "https://music.youtube.com/watch?v=x"}),
+    ("cast_stop", {}),
+    ("cast_control", {"action": "pause"}),
 ]
 
 
@@ -310,6 +320,17 @@ INVALID = [
     ("assist_set_wake_word", {"enabled": "yes"}),
     ("assist_set_muted", {"muted": "yes"}),
     ("assist_set_muted", {}),
+    ("cast_send", {}),
+    ("cast_send", {"url": "file:///etc/passwd"}),
+    ("cast_send", {"url": "https://user:pw@example.com/"}),
+    ("cast_send", {"url": "https://youtu.be/x", "action": "queue"}),
+    ("cast_send", {"url": "https://youtu.be/x", "start_time": -1}),
+    ("cast_send", {"url": "https://youtu.be/x", "start_time": True}),
+    ("cast_send", {"url": "https://youtu.be/x", "player": "browser"}),
+    ("cast_enqueue", {"url": "https://youtu.be/x", "action": "play_now"}),
+    ("cast_stop", {"item_id": "i1"}),
+    ("cast_control", {"action": "seek"}),
+    ("cast_control", {}),
 ]
 
 
@@ -415,3 +436,10 @@ def test_requests_from_the_television_carry_an_entity_and_no_sources():
 )
 def test_only_a_wellformed_refused_origin_is_kept(error, origin):
     assert refused_origin(error) == origin
+
+
+def test_a_cast_command_home_assistant_is_not_allowed_is_unsupported():
+    # Couchloom Cast lists only what the owner allows Home Assistant (here: no control).
+    assert code(run, "cast_control", {"action": "pause"}, state_of("cast", capabilities=["get_state"])) == (
+        "unsupported"
+    )

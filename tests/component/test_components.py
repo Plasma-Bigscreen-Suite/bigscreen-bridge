@@ -14,7 +14,7 @@ from bigscreen_bridge.sessions import SessionController
 from component_peers import state_of, until
 from test_sessions import Registry
 
-FEATURES = ["components", "events", "interruptions", "overlay_lifecycle"]
+FEATURES = ["cast", "components", "events", "interruptions", "overlay_lifecycle"]
 
 
 async def on_bus(connection):
@@ -606,3 +606,38 @@ async def test_a_window_report_with_an_active_window_does_not_read_glance(wired)
     b.wm.windows = [{**STREMIO, "active": True}]
     await b.window_changed()
     assert b.snapshot()["active_app"] == "stremio"
+
+
+async def test_couchloom_cast_is_a_component_and_its_commands_are_forwarded(wired):
+    _, http, start = wired
+    allowed = ["get_state", "send", "enqueue", "stop"]  # the owner did not allow play/pause/skip
+    cast = await start("cast", state_of("cast", capabilities=allowed))
+    cast.replies["send"] = {"command_id": "c-1", "status": "awaiting_approval", "action": "ask"}
+    async with http.ws_connect("/ws", headers=AUTH) as ws:
+        first = await ws.receive_json()
+        assert first["components"]["cast"] == cast.state
+        assert "cast" in first["features"]
+        reply, _ = await ask(
+            ws, {"id": "h1", "command": "cast_send", "url": "https://youtu.be/x", "action": "play_now"}
+        )
+        refused, _ = await ask(ws, {"id": "h2", "command": "cast_control", "action": "pause"})
+    assert reply["ok"] and reply["result"]["status"] == "awaiting_approval"
+    sent = {"id": "h1", "command": "send", "url": "https://youtu.be/x", "action": "play_now"}
+    assert cast.requests == [sent]
+    assert refused["error"]["code"] == "unsupported"  # Cast does not list `control`
+
+
+async def test_couchloom_cast_arriving_and_leaving_is_announced_and_nothing_else(wired):
+    b, http, start = wired
+    async with http.ws_connect("/ws", headers=AUTH) as ws:
+        await ws.receive_json()
+        cast = await start("cast")
+        frames = [await asyncio.wait_for(ws.receive_json(), 5) for _ in range(2)]
+        cast.change(state="paused", queue_length=4)
+        await until(lambda: b.components.hooks["cast"].dirty)
+        await b.components.hooks["cast"].refresh()
+        await b.notify()
+        changed = await asyncio.wait_for(ws.receive_json(), 5)
+    assert [f["type"] for f in frames] == ["state", "event"]
+    assert frames[1]["event"] == "component_available" and frames[1]["data"] == {"component": "cast"}
+    assert changed["type"] == "state" and changed["components"]["cast"]["queue_length"] == 4

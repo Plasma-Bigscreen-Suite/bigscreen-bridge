@@ -17,6 +17,8 @@ from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 INTEGRATION = Path(services.__file__).parent
 # An integration with the actions for Assist 0.5 and Ambient 0.5's settings (an older one has none).
 NEWER = "toggle_assistant" in services.ACTIONS
+# An integration with the Couchloom Cast actions (an older checkout has none).
+CAST = "cast_send" in services.ACTIONS
 
 
 def recorder(b, error=None):
@@ -61,7 +63,7 @@ async def test_actions_are_registered_once(coordinator):
     assert await async_setup(hass, {})
     assert await async_setup(hass, {})  # a second call changes nothing
     assert set(hass.services.async_services_for_domain(DOMAIN)) == set(services.ACTIONS)
-    assert len(services.ACTIONS) == (13 if NEWER else 10)
+    assert len(services.ACTIONS) == (13 if NEWER else 10) + (4 if CAST else 0)
 
 
 ACTIONS = [
@@ -173,6 +175,22 @@ if NEWER:
         ("finish_assistant", {}, {"command": "assist_finish"}),
         ("cancel_assistant", {}, {"command": "assist_cancel"}),
     ]
+if CAST:
+    ACTIONS += [
+        ("cast_send", {"url": "https://a.example/v"}, {"command": "cast_send", "url": "https://a.example/v"}),
+        (
+            "cast_send",
+            {"url": "https://a.example/v", "action": "play_now", "start_time": 734},
+            {"command": "cast_send", "url": "https://a.example/v", "action": "play_now", "start_time": 734},
+        ),
+        (
+            "cast_enqueue",
+            {"url": "https://a.example/v"},
+            {"command": "cast_enqueue", "url": "https://a.example/v"},
+        ),
+        ("cast_stop", {}, {"command": "cast_stop"}),
+        ("cast_control", {"action": "pause"}, {"command": "cast_control", "action": "pause"}),
+    ]
 
 
 @pytest.mark.parametrize("action,data,expected", ACTIONS)
@@ -252,6 +270,15 @@ if NEWER:
         ("configure_ambient", {"overscan": 2.5}),
         ("activate_assistant", {"mode": "press"}),
         ("finish_assistant", {"source": "remote"}),
+    ]
+if CAST:
+    REFUSALS += [
+        ("cast_send", {}),
+        ("cast_send", {"url": "ftp://media.example/v"}),
+        ("cast_send", {"url": "https://a.example/v", "action": "later"}),
+        ("cast_send", {"url": "https://a.example/v", "start_time": -1}),
+        ("cast_enqueue", {"url": "http://user:pw@media.example/v"}),
+        ("cast_control", {"action": "seek"}),
     ]
 
 

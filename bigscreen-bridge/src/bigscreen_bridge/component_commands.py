@@ -1,4 +1,4 @@
-"""Validation of the commands the bridge forwards to Glance, Ambient and Assist.
+"""Validation of the commands the bridge forwards to Glance, Ambient, Assist and Couchloom Cast.
 
 The bridge is the trust boundary for network input: a command is checked here against the
 shared contract and the component's own `capabilities` and `experiences` before one `Execute`
@@ -30,6 +30,10 @@ COMMANDS = {
     "assist_cancel": ("assist", "cancel"),
     "assist_set_wake_word": ("assist", "set_wake_word"),
     "assist_set_muted": ("assist", "set_muted"),
+    "cast_send": ("cast", "send"),
+    "cast_enqueue": ("cast", "enqueue"),
+    "cast_stop": ("cast", "stop"),
+    "cast_control": ("cast", "control"),
 }
 
 ID = re.compile(r"[A-Za-z0-9_.:-]{1,128}")
@@ -337,6 +341,15 @@ VALIDATORS = {
     ("assist", "cancel"): _only(),
     ("assist", "set_wake_word"): _set_wake_word,
     ("assist", "set_muted"): lambda arguments, state, television: fields(arguments, {"muted": flag}, {}),
+    # Couchloom Cast checks the owner's permissions for Home Assistant itself; these are the bounds.
+    ("cast", "send"): lambda arguments, state, television: fields(
+        arguments, {"url": url}, {"action": choice("play_now", "ask"), "start_time": number(0, 172800)}
+    ),
+    ("cast", "enqueue"): lambda arguments, state, television: fields(arguments, {"url": url}, {}),
+    ("cast", "stop"): _only(),
+    ("cast", "control"): lambda arguments, state, television: fields(
+        arguments, {"action": choice("play", "pause", "next", "previous")}, {}
+    ),
 }
 
 

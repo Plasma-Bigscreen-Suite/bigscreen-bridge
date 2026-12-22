@@ -3,7 +3,7 @@
 All three sit at `/org/bigscreen/Bridge` beside the KWin receiver and the Status interface:
 
   org.bigscreen.Bridge.Interruptions
-    Begin(s owner, s reason) -> s id   pause what plays; `owner` is glance, ambient or assist
+    Begin(s owner, s reason) -> s id   pause what plays; `owner` is glance, ambient, assist or cast
     Guard(s owner, s reason) -> s id   pause nothing; resume what paused itself meanwhile
     End(s id)                          resume what this interruption paused, if still untouched
     List() -> s                        JSON [{"id", "owner", "reason", "players"}]
@@ -31,7 +31,7 @@ CONTROL = "org.bigscreen.Bridge.Control"
 REQUESTS = "org.bigscreen.Bridge.Requests"
 UNKNOWN_OWNER = "org.bigscreen.Bridge.Error.UnknownOwner"
 INVALID_OWNER = "org.bigscreen.Bridge.Error.InvalidOwner"
-COMPONENTS = ("glance", "ambient", "assist")
+COMPONENTS = ("glance", "ambient", "assist", "cast")
 CONTROL_COMMANDS = frozenset(
     (
         "get_state",
@@ -96,7 +96,7 @@ class InterruptionsInterface(ServiceInterface):
 
     async def _start(self, owner, reason, pause):
         if owner not in COMPONENTS:
-            raise DBusError(INVALID_OWNER, "The owner must be glance, ambient or assist")
+            raise DBusError(INVALID_OWNER, "The owner must be glance, ambient, assist or cast")
         if not self.owned(owner):
             # Nobody could be seen to abandon this interruption, so it is refused.
             raise DBusError(UNKNOWN_OWNER, "The owner is not on the session bus")
