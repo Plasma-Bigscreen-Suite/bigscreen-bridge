@@ -6,7 +6,7 @@
 set -eu
 commit=ef7d939b8de6485ae2a64a7bce21182cd7991df6
 src=$(mktemp -d)
-git clone -q https://invent.kde.org/libraries/bigscreen-ui.git "$src"
+git clone -q https://github.com/KDE/bigscreen-ui.git "$src"
 git -C "$src" checkout -q "$commit"
 cmake -S "$src" -B "$src/build" -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr \
     -DBUILD_TESTING=OFF > "$src/configure.log"
