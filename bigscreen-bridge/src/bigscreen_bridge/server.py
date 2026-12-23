@@ -37,7 +37,7 @@ from .diagnostics import Recorder, close_reason
 from .discovery import advertise
 from .events import derive
 from .flimmer import FlimmerHook, validate_channel
-from .hooks import validate_page
+from .hooks import reported_audio, validate_page
 from .kwin import KWin
 from .lights import COMMANDS as LIGHT_COMMANDS
 from .lights import Lights
@@ -246,6 +246,7 @@ class Bridge:
             return
         media = state["media"]
         app["media"] = media
+        app["audio_open"] = reported_audio(state)
         app["state"] = media.get("state", "idle")
         if "view" in state:
             app["view"] = state["view"]
@@ -259,6 +260,8 @@ class Bridge:
             and (loaded or c.startswith("volume_"))
             and (c != "seek" or media.get("duration", 0) > 0)
         ]
+        # Not a player command: it says the bridge can have the app close the audio device.
+        app["capabilities"] += [c for c in ("release_audio",) if c in negotiated]
 
     def active_app(self):
         """The snapshot's `active_app`: the app whose window is active, or the one under Glance."""

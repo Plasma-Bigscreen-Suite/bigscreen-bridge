@@ -79,3 +79,22 @@ async def test_native_entity_metadata_flags_and_owner_switch(bridge):
         await active.async_media_pause()
     with pytest.raises(HomeAssistantError):
         await app.async_play_media("couchside_search", "Music")
+
+
+async def test_an_open_audio_device_changes_nothing_for_the_entity(bridge):
+    """The bridge's additive `audio_open` and `release_audio` must not look like player features."""
+    b, _ = bridge
+    b.stremio = hook()
+    b.wm.windows = [{"id": "stremio", "desktop": APPS[1].flatpak, "active": True}]
+    coordinator = SimpleNamespace(
+        data=b.snapshot(), last_update_success=True, config_entry=None, async_contexts=lambda: ()
+    )
+    before = BigscreenPlayer(coordinator, "stremio")
+    features, state = before.supported_features, before.state
+    b.stremio.state["capabilities"].append("release_audio")
+    b.stremio.state["media"]["audio_open"] = True
+    coordinator.data = b.snapshot()
+    entry = next(app for app in coordinator.data["apps"] if app["id"] == "stremio")
+    assert entry["audio_open"] is True and "release_audio" in entry["capabilities"]
+    player = BigscreenPlayer(coordinator, "stremio")
+    assert player.supported_features == features and player.state == state

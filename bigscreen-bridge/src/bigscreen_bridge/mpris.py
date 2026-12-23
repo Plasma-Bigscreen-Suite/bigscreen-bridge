@@ -215,6 +215,7 @@ class MprisRegistry:
             "role": "music_assistant" if identity == "Sendspin" else "other",
             "capabilities": capabilities,
             "media": media,
+            "audio_open": None,  # MPRIS says nothing about the audio device
         }
 
     async def refresh(self):

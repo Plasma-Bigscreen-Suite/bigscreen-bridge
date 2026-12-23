@@ -17,6 +17,7 @@ import time
 import uuid
 
 from .adapters import VIDEO_APPS, BridgeError
+from .hooks import reported_audio
 
 LOG = logging.getLogger(__name__)
 OWNERS = ("glance", "ambient", "assist", "cast", "home_assistant")
@@ -71,6 +72,7 @@ class SessionController:
                 "state": media.get("state", "unknown"),
                 "media": media,
                 "capabilities": state.get("capabilities", []),
+                "audio_open": reported_audio(state),
                 "available": True,
                 "role": "video",
             }

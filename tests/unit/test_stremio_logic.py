@@ -2,6 +2,7 @@
 
 import pytest
 from bigscreen_bridge.adapters import BridgeError
+from bigscreen_bridge.hooks import reported_audio
 from bigscreen_bridge.stremio import validate_content, validate_seek
 
 
@@ -43,3 +44,19 @@ def test_resume_must_be_a_boolean(resume):
 def test_invalid_seek(position):
     with pytest.raises(BridgeError):
         validate_seek(position)
+
+
+@pytest.mark.parametrize(
+    "state,expected",
+    [
+        ({"ready": True, "media": {"audio_open": True}}, True),
+        ({"ready": True, "media": {"audio_open": False}}, False),
+        ({"ready": True, "media": {}}, None),
+        ({"ready": True}, None),
+        ({"ready": True, "media": {"audio_open": "yes"}}, None),
+        ({"ready": False, "media": {"audio_open": True}}, None),
+        (None, None),
+    ],
+)
+def test_only_a_ready_app_that_says_so_reports_its_audio_output(state, expected):
+    assert reported_audio(state) is expected
