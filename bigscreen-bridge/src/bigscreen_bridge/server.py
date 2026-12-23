@@ -457,15 +457,18 @@ class Bridge:
         """Whether component `name` is on the session bus."""
         return self.components is not None and self.components.hooks[name].owner is not None
 
-    async def interruption_begin(self, owner, reason, pause=True, release_audio=False):
-        """`{"interruption_id"}`; with `release_audio` also `players`, once the sound is free."""
+    async def interruption_begin(self, owner, reason, pause=True, release_audio=False, resume=None):
+        """`{"interruption_id"}`; with `release_audio` also `players`, once the sound is free.
+
+        `resume` applies whenever the interruption ends without its own `resume`.
+        """
         if not self.sessions:
             raise BridgeError("unsupported", "Media sessions are unavailable")
         if release_audio:
-            result = await self.sessions.begin_release(owner, reason)
+            result = await self.sessions.begin_release(owner, reason, resume=resume)
             self.later(self.notify())
             return result
-        interruption_id = await self.sessions.begin(owner, reason, pause)
+        interruption_id = await self.sessions.begin(owner, reason, pause, resume=resume)
         # The reply must not wait for clients; they hear about the pauses once they are done.
         self.later(self._notify_after(self.sessions.interruptions[interruption_id]["task"]))
         return {"interruption_id": interruption_id}
@@ -775,18 +778,20 @@ class Bridge:
         if command in ("interrupt_begin", "interrupt_end"):
             # The owner is always Home Assistant; `id` is the request's own id.
             begin = command == "interrupt_begin"
-            argument, option = ("reason", "release_audio") if begin else ("interruption_id", "resume")
-            if request.keys() - {"id", "command", argument, option}:
+            argument, names = (
+                ("reason", ("release_audio", "resume")) if begin else ("interruption_id", ("resume",))
+            )
+            options = {name: request[name] for name in names if name in request}
+            if request.keys() - {"id", "command", argument, *names}:
                 raise BridgeError("invalid_request", "Unexpected command arguments")
-            if option in request and not isinstance(request[option], bool):
-                raise BridgeError("invalid_request", f"{option} must be boolean")
+            for name, value in options.items():
+                if not isinstance(value, bool):
+                    raise BridgeError("invalid_request", f"{name} must be boolean")
             if begin:
-                return await self.interruption_begin(
-                    "home_assistant", request.get("reason", ""), release_audio=request.get(option, False)
-                )
+                return await self.interruption_begin("home_assistant", request.get("reason", ""), **options)
             if not isinstance(request.get("interruption_id"), str):
                 raise BridgeError("invalid_request", "An interruption id is required")
-            await self.interruption_end(request["interruption_id"], request.get(option))
+            await self.interruption_end(request["interruption_id"], **options)
             return {}
         if command in UPDATE_COMMANDS:
             return await self.update_command(request)

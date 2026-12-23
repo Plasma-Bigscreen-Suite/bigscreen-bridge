@@ -12,6 +12,10 @@ An interruption may also ask for the sound (`release_audio`): a paused player ca
 device to itself (Dolby or DTS passthrough), so the applications that can are told to close it, and
 the caller waits until they report that they did. A player that was paused already is only told to
 close the device: it gets no hold, so nothing ever starts it.
+
+`resume`, given when an interruption begins or ends, says whether its players may resume. What `end`
+says wins; what `begin` said applies to every other ending, such as an owner that crashed. One
+interruption that ends with false is enough: its players stay paused for every other one too.
 """
 
 import asyncio
@@ -45,6 +49,7 @@ class SessionController:
         self.pending = set()
         self.players = {}
         # id -> {"owner", "reason", "started", "players": {key: {"identity", "settled"}}, "task",
+        #        "resume": None or what `begin` said,
         #        "audio": None or {key: {"app", "identity", "ours"}}}; the players asked for the sound
         self.interruptions = {}
         self._tasks = set()
@@ -108,6 +113,8 @@ class SessionController:
         for interruption_id, record in list(self.interruptions.items()):
             if now - record["started"] > EXPIRY:
                 del self.interruptions[interruption_id]  # dropped; nothing is resumed
+                if record["resume"] is False:
+                    self._leave_paused(record)
 
     def _settle(self, players):
         """Release holds the user took back; settle those now paused with the same content."""
@@ -143,6 +150,13 @@ class SessionController:
         if record["audio"] and key in record["audio"]:
             record["audio"][key]["ours"] = False
 
+    def _leave_paused(self, record):
+        """Its paused players stay paused, also for every other interruption that holds them."""
+        for key, hold in list(record["players"].items()):
+            if hold["settled"]:
+                self.receipts.pop(key, None)
+                self.release(key)
+
     def _hold(self, record, players):
         for key, player in players.items():
             # Music Assistant's player is never paused or resumed as part of a group.
@@ -166,20 +180,20 @@ class SessionController:
                     "ours": True,
                 }
 
-    async def begin(self, owner, reason, pause=True, deadline=None):
+    async def begin(self, owner, reason, pause=True, deadline=None, resume=None):
         """Start an interruption and return its id within `deadline`, even while the bridge is busy."""
-        interruption_id, record = self._start(owner, reason, pause)
+        interruption_id, record = self._start(owner, reason, pause, resume)
         await asyncio.wait({record["task"]}, timeout=deadline or BEGIN_DEADLINE)
         return interruption_id
 
-    async def begin_release(self, owner, reason, deadline=None):
+    async def begin_release(self, owner, reason, deadline=None, resume=None):
         """Start an interruption that also frees the audio device; answer once it is free.
 
         The answer comes within `deadline` in any case and says per player whether the device was
         released: true, false (not confirmed in time) or None (the application cannot tell).
         """
         until = asyncio.get_running_loop().time() + (deadline or RELEASE_DEADLINE)
-        interruption_id, record = self._start(owner, reason, True, release=True)
+        interruption_id, record = self._start(owner, reason, True, resume, release=True)
         await asyncio.wait({record["task"]}, timeout=until - asyncio.get_running_loop().time())
         await self._closed(record, until)
         players = [
@@ -228,7 +242,7 @@ class SessionController:
             await asyncio.wait({read}, timeout=left)
             await asyncio.sleep(min(RELEASE_POLL, max(until - loop.time(), 0)))
 
-    def _start(self, owner, reason, pause, release=False):
+    def _start(self, owner, reason, pause, resume, release=False):
         if owner not in OWNERS:
             raise BridgeError("invalid_request", "Unknown interruption owner")
         if not isinstance(reason, str) or len(reason) > REASON_LIMIT:
@@ -240,6 +254,7 @@ class SessionController:
             "started": self.monotonic(),
             "players": {},
             "task": None,
+            "resume": resume,
             "audio": {} if release else None,
         }
         # What was playing a moment ago counts, even if the pausing has to wait for a lock.
@@ -305,6 +320,7 @@ class SessionController:
         """End an interruption and resume what it paused, if nobody else took it back. Unknown: no-op.
 
         With `resume` false its players stay paused, also once every other interruption has ended.
+        None: what `begin` was told.
         """
         record = self.interruptions.get(interruption_id)
         if record is None:
@@ -315,6 +331,8 @@ class SessionController:
             record = self.interruptions.pop(interruption_id, None)
             if record is None:
                 return  # ended meanwhile, or expired
+            if resume is None:
+                resume = record["resume"]
             if record["audio"] is not None or resume is not None:
                 LOG.info(
                     "The interruption of %s ended; its players %s",
@@ -322,10 +340,7 @@ class SessionController:
                     "stay paused" if resume is False else "may resume",
                 )
             if resume is False:
-                for key, hold in record["players"].items():
-                    if hold["settled"]:
-                        self.receipts.pop(key, None)
-                        self.release(key)
+                self._leave_paused(record)
                 return
             for key, hold in record["players"].items():
                 player = self.players.get(key)
@@ -362,6 +377,7 @@ class SessionController:
                 "owner": record["owner"],
                 "reason": record["reason"],
                 "players": sorted(record["players"]),
+                **({} if record["resume"] is None else {"resume": record["resume"]}),
                 **(
                     {}
                     if record["audio"] is None

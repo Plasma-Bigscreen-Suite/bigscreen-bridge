@@ -722,16 +722,28 @@ dropped. An interruption that begins while another holds a paused player takes i
 hold, so the player stays paused until both have ended. Music Assistant's player is
 never held. An interruption older than 6 hours is dropped without resuming anything.
 
+Whether an interruption's players may resume can be said when it begins and when it ends, with the
+option `resume` (boolean):
+
+- What `End` says wins. Without it, what `Begin` said applies, however the interruption ends: a plain
+  `End`, or an owner that crashed, restarted or left the bus. Said by neither: the rules above.
+- `true`: the rules above. It starts nothing that they would not start, so an interruption dropped
+  after 6 hours resumes nothing either.
+- `false`: its players stay paused, also once every other interruption that held them has ended. One
+  interruption that ends with `false` is enough, in whatever order they end and whatever the others
+  say; after 6 hours it counts too. Only the interruption that ends is asked: `false` given to `Begin`
+  does nothing if its `End` says `true`.
+
 Interruptions live in memory: a bridge restart forgets them and resumes nothing.
 The updater restarts the bridge only while nothing plays, so a player paused by an
 interruption at that moment stays paused.
 
 WebSocket commands, for Home Assistant (the owner is always `home_assistant`):
 
-- `{"id", "command": "interrupt_begin", "reason"?}` → `{"interruption_id": "<id>"}`.
+- `{"id", "command": "interrupt_begin", "reason"?, "resume"?}` → `{"interruption_id": "<id>"}`.
   It answers within about a second even while an application is launching; the
   pausing finishes in the background and is announced in the next state.
-- `{"id", "command": "interrupt_begin", "reason"?, "release_audio": true}` →
+- `{"id", "command": "interrupt_begin", "reason"?, "release_audio": true, "resume"?}` →
   `{"interruption_id", "players": [...]}` (below).
 - `{"id", "command": "interrupt_end", "interruption_id", "resume"?}` → `{}`. An unknown id does
   nothing. `id` stays the request's own id.
@@ -771,10 +783,6 @@ an MPRIS player the bridge cannot name. An empty list means nothing was playing 
 reported an open device. A Stremio TV without the capability is only paused; it frees the device
 only when its window loses the focus, so nothing confirms it.
 
-Ending an interruption takes the option `resume` (boolean). `false`: its players stay paused, also
-once every other interruption that held them has ended. `true`, or left out: the rules above. An
-interruption that ends because its owner left the bus follows the rules above too.
-
 An explicit player command during the interruption takes the player back as always, and ends the
 wait for it. The bridge logs which apps released the device and, at the end, whether players may
 resume; never titles or the reason.
@@ -787,7 +795,7 @@ Three more interfaces sit at `/org/bigscreen/Bridge` on the name `org.bigscreen.
 | --- | --- | --- |
 | `org.bigscreen.Bridge.Interruptions` | `Begin(s owner, s reason) → s id` | pause what plays |
 | | `Guard(s owner, s reason) → s id` | pause nothing; resume what paused itself meanwhile |
-| | `Begin(s owner, s reason, s options) → s result` | `options` `{"release_audio": true}`: also free the audio device |
+| | `Begin(s owner, s reason, s options) → s result` | `options` `{"release_audio": true}`: also free the audio device; `{"resume": false}`: leave its players paused however it ends |
 | | `End(s id)` | end it, resuming per the rules above |
 | | `End(s id, s options)` | `options` `{"resume": false}`: leave its players paused |
 | | `List() → s` | JSON `[{"id", "owner", "reason", "players": [...]}]` |
@@ -799,17 +807,35 @@ error `org.bigscreen.Bridge.Error.InvalidOwner`) whose name is on the bus (else
 `org.bigscreen.Bridge.Error.UnknownOwner`), and a `reason` of at most 128 characters
 (control characters are removed). They reply within a second, also while the bridge
 is busy; `End` waits for the pausing to finish first. When the owner's name leaves the
-bus, its interruptions end as if `End` was called, so a component that crashes never
-leaves the TV paused. A component calls `Begin` before it shows a surface that takes
-the keyboard and `End` after it has given the keyboard back.
+bus, its interruptions end as if the plain `End` was called, so a component that crashes never
+leaves the TV paused, unless it gave `Begin` `{"resume": false}`. A component calls `Begin` before
+it shows a surface that takes the keyboard and `End` after it has given the keyboard back.
 
 D-Bus has no optional arguments, so the forms with options are the same members with one more
 string argument, a JSON object (at most 16 KiB; any other key or type is
 `org.freedesktop.DBus.Error.InvalidArgs`). `Begin` with options returns the JSON object of
 `interrupt_begin` instead of the bare id. A bridge without them answers
 `org.freedesktop.DBus.Error.UnknownMethod`: call the plain form then. In `List` an interruption
-that asked for the sound also has `"release_audio": true` and `"released": {"<player>": true | false |
-null}`, read at that moment, for the players that are still its own.
+begun with `resume` also has `"resume": true | false`, as given to `Begin`. One that asked for the
+sound also has `"release_audio": true` and `"released": {"<player>": true | false | null}`, read at
+that moment, for the players that are still its own.
+
+`resume` on `Begin` is newer than the other options. A bridge that has the options but not this one
+refuses it with `org.freedesktop.DBus.Error.InvalidArgs` (over the WebSocket `invalid_request`), and
+one without options answers `UnknownMethod`. Neither has started anything then, and introspection does
+not tell the first apart, so just try. A caller that wants the film to stay paused:
+
+1. calls `Begin` with `{"release_audio": true, "resume": false}`. Accepted: done, also if it crashes;
+2. on `InvalidArgs`, calls it again with `{"release_audio": true}`; on `UnknownMethod`, calls the plain
+   `Begin`;
+3. after either of these, sends `{"id", "command": "pause", "app": "<app>"}` to `Control.Execute` at once, for
+   every `app` in `players` that is not null (after a plain `Begin`: every app that was playing). An
+   explicit command takes the player back, so no interruption resumes it any more, and pausing a
+   paused player changes nothing else;
+4. still ends the interruption, with `{"resume": false}` where `End` takes options.
+
+What is left with such a bridge: a crash between steps 2 and 3, and a player with `app` `null`, which
+`Control` cannot name. There the film may resume.
 
 `Control.Execute` accepts only `get_state`, `focus`, `play`, `pause`, `stop`, `seek`,
 `set_volume`, `mute`, `unmute`, `update_check` and `update_install`, with the arguments and
