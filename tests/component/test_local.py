@@ -77,25 +77,29 @@ async def test_introspection_lists_exactly_the_contract(local, private_bus):
     node = await caller.introspect(BRIDGE, PATH)
     await close(caller)
     found = {
-        interface.name: {
-            method.name: (
+        interface.name: [
+            (
+                method.name,
                 "".join(a.signature for a in method.in_args),
                 "".join(a.signature for a in method.out_args),
             )
             for method in interface.methods
-        }
+        ]
         for interface in node.interfaces
         if interface.name.startswith(BRIDGE)
     }
     assert found == {
-        "org.bigscreen.Bridge.Interruptions": {
-            "Begin": ("ss", "s"),
-            "Guard": ("ss", "s"),
-            "End": ("s", ""),
-            "List": ("", "s"),
-        },
-        "org.bigscreen.Bridge.Control": {"Execute": ("s", "s")},
-        "org.bigscreen.Bridge.Requests": {"Glance": ("s", "s")},
+        # The forms without options come last: a client that binds by name alone keeps those.
+        "org.bigscreen.Bridge.Interruptions": [
+            ("Begin", "sss", "s"),
+            ("Begin", "ss", "s"),
+            ("End", "ss", ""),
+            ("End", "s", ""),
+            ("Guard", "ss", "s"),
+            ("List", "", "s"),
+        ],
+        "org.bigscreen.Bridge.Control": [("Execute", "s", "s")],
+        "org.bigscreen.Bridge.Requests": [("Glance", "s", "s")],
     }
     assert not any(interface.properties for interface in node.interfaces if interface.name.startswith(BRIDGE))
 
@@ -129,6 +133,48 @@ async def test_begin_end_and_list_over_the_bus(local, peers):
     assert b.sessions.interruptions[guard]["players"]["mpris::1"]["settled"] is False
     await call("Interruptions", "End", guard)
     assert len(b.sessions.mpris.calls) == 2
+
+
+async def test_begin_and_end_with_options_over_the_bus(local, peers):
+    b, _, call = local
+    await start(b, peers, "cast")
+    reply = await call("Interruptions", "Begin", "cast", "mirror", '{"release_audio": true}')
+    result = json.loads(reply.body[0])
+    interruption = result["interruption_id"]
+    assert result["players"] == [{"player": "mpris::1", "app": None, "released": None}]
+    assert json.loads((await call("Interruptions", "List")).body[0]) == [
+        {
+            "id": interruption,
+            "owner": "cast",
+            "reason": "mirror",
+            "players": ["mpris::1"],
+            "release_audio": True,
+            "released": {"mpris::1": None},
+        }
+    ]
+    reply = await call("Interruptions", "End", interruption, '{"resume": false}')
+    assert reply.message_type == MessageType.METHOD_RETURN
+    assert b.sessions.mpris.calls == [("mpris::1", "pause")] and b.sessions.interruptions == {}
+    reply = await call("Interruptions", "Begin", "cast", "mirror", "{}")
+    assert set(json.loads(reply.body[0])) == {"interruption_id"}
+
+
+@pytest.mark.parametrize("options", ["", "[]", "{", '{"release_audio": 1}', '{"resume": true}', " " * 16385])
+async def test_begin_refuses_options_it_does_not_know(local, peers, options):
+    b, _, call = local
+    await start(b, peers, "cast")
+    reply = await call("Interruptions", "Begin", "cast", "mirror", options)
+    assert reply.error_name == "org.freedesktop.DBus.Error.InvalidArgs"
+    assert b.sessions.interruptions == {} and b.sessions.mpris.calls == []
+
+
+async def test_an_owner_that_leaves_ends_its_release(local, peers):
+    b, _, call = local
+    cast = await start(b, peers, "cast")
+    await call("Interruptions", "Begin", "cast", "mirror", '{"release_audio": true}')
+    cast.stop()
+    await until(lambda: not b.sessions.interruptions)
+    assert b.sessions.mpris.calls == [("mpris::1", "pause"), ("mpris::1", "play")]
 
 
 async def test_clients_hear_about_the_pause(local, peers):
@@ -324,6 +370,36 @@ async def test_interrupt_begin_and_end_over_the_websocket(local):
     assert {"type": "result", "id": "i4", "ok": True, "result": {}} in frames
     assert b.sessions.mpris.calls == [("mpris::1", "pause"), ("mpris::1", "play")]
     assert b.sessions.listing() == []
+
+
+async def test_release_audio_and_resume_over_the_websocket(local):
+    b, http, _ = local
+
+    async def ask(ws, **request):
+        await ws.send_json(request)
+        while True:
+            frame = await asyncio.wait_for(ws.receive_json(), 5)
+            if frame["type"] == "result":
+                return frame
+
+    async with http.ws_connect("/ws", headers=AUTH) as ws:
+        for request in (
+            {"command": "interrupt_begin", "release_audio": "yes"},
+            {"command": "interrupt_begin", "resume": True},
+            {"command": "interrupt_end", "interruption_id": "x", "resume": None},
+            {"command": "interrupt_end", "interruption_id": "x", "release_audio": True},
+        ):
+            refused = await ask(ws, id="bad " + json.dumps(request), **request)
+            assert refused["error"]["code"] == "invalid_request"
+        reply = (await ask(ws, id="r1", command="interrupt_begin", release_audio=True))["result"]
+        assert reply["players"] == [{"player": "mpris::1", "app": None, "released": None}]
+        ended = await ask(
+            ws, id="r2", command="interrupt_end", interruption_id=reply["interruption_id"], resume=False
+        )
+        assert ended["result"] == {}
+        plain = (await ask(ws, id="r3", command="interrupt_begin", release_audio=False))["result"]
+        assert set(plain) == {"interruption_id"}
+    assert b.sessions.mpris.calls == [("mpris::1", "pause")]
 
 
 async def test_interruptions_need_the_sessions_module(bridge):

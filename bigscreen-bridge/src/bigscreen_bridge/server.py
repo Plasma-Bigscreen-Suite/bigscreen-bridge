@@ -37,7 +37,7 @@ from .diagnostics import Recorder, close_reason
 from .discovery import advertise
 from .events import derive
 from .flimmer import FlimmerHook, validate_channel
-from .hooks import validate_page
+from .hooks import reported_audio, validate_page
 from .kwin import KWin
 from .lights import COMMANDS as LIGHT_COMMANDS
 from .lights import Lights
@@ -246,6 +246,7 @@ class Bridge:
             return
         media = state["media"]
         app["media"] = media
+        app["audio_open"] = reported_audio(state)
         app["state"] = media.get("state", "idle")
         if "view" in state:
             app["view"] = state["view"]
@@ -259,6 +260,8 @@ class Bridge:
             and (loaded or c.startswith("volume_"))
             and (c != "seek" or media.get("duration", 0) > 0)
         ]
+        # Not a player command: it says the bridge can have the app close the audio device.
+        app["capabilities"] += [c for c in ("release_audio",) if c in negotiated]
 
     def active_app(self):
         """The snapshot's `active_app`: the app whose window is active, or the one under Glance."""
@@ -454,22 +457,27 @@ class Bridge:
         """Whether component `name` is on the session bus."""
         return self.components is not None and self.components.hooks[name].owner is not None
 
-    async def interruption_begin(self, owner, reason, pause=True):
+    async def interruption_begin(self, owner, reason, pause=True, release_audio=False):
+        """`{"interruption_id"}`; with `release_audio` also `players`, once the sound is free."""
         if not self.sessions:
             raise BridgeError("unsupported", "Media sessions are unavailable")
+        if release_audio:
+            result = await self.sessions.begin_release(owner, reason)
+            self.later(self.notify())
+            return result
         interruption_id = await self.sessions.begin(owner, reason, pause)
         # The reply must not wait for clients; they hear about the pauses once they are done.
         self.later(self._notify_after(self.sessions.interruptions[interruption_id]["task"]))
-        return interruption_id
+        return {"interruption_id": interruption_id}
 
     async def _notify_after(self, task):
         await asyncio.wait({task})
         await self.notify()
 
-    async def interruption_end(self, interruption_id):
+    async def interruption_end(self, interruption_id, resume=None):
         if not self.sessions:
             raise BridgeError("unsupported", "Media sessions are unavailable")
-        await self.sessions.end(interruption_id)
+        await self.sessions.end(interruption_id, resume)
         await self.notify()
 
     def owner_lost(self, name):
@@ -766,15 +774,19 @@ class Bridge:
             return await self.component_command(request)
         if command in ("interrupt_begin", "interrupt_end"):
             # The owner is always Home Assistant; `id` is the request's own id.
-            argument = "reason" if command == "interrupt_begin" else "interruption_id"
-            if request.keys() - {"id", "command", argument}:
+            begin = command == "interrupt_begin"
+            argument, option = ("reason", "release_audio") if begin else ("interruption_id", "resume")
+            if request.keys() - {"id", "command", argument, option}:
                 raise BridgeError("invalid_request", "Unexpected command arguments")
-            if command == "interrupt_begin":
-                interruption_id = await self.interruption_begin("home_assistant", request.get("reason", ""))
-                return {"interruption_id": interruption_id}
+            if option in request and not isinstance(request[option], bool):
+                raise BridgeError("invalid_request", f"{option} must be boolean")
+            if begin:
+                return await self.interruption_begin(
+                    "home_assistant", request.get("reason", ""), release_audio=request.get(option, False)
+                )
             if not isinstance(request.get("interruption_id"), str):
                 raise BridgeError("invalid_request", "An interruption id is required")
-            await self.interruption_end(request["interruption_id"])
+            await self.interruption_end(request["interruption_id"], request.get(option))
             return {}
         if command in UPDATE_COMMANDS:
             return await self.update_command(request)

@@ -124,6 +124,13 @@ departs from real time (a seek or a stall). Clients interpolate from `position` 
 `updated_at`. Transport capabilities are listed only while the app reports playing,
 paused or buffering; volume capabilities are listed whenever the app negotiates them.
 
+An app that can close its audio output on request lists the capability `release_audio`, and
+says in its state's `media` whether it holds one: `audio_open` (boolean; Stremio TV). The
+snapshot repeats it as `audio_open` on the app's entry in `apps` and on every player in
+`sessions`: `null` for an app that does not say and for every MPRIS player.
+`release_audio` is not a player command: only interruptions use it (see "Asking for the
+sound").
+
 System commands (no `app` field) act on the device: `set_volume` (`volume_level`
 0..1), `mute`, `unmute`, `screen_on`, `screen_off`, `lock_screen`, `get_power_state`,
 and the session commands `pause_active`, `pause_all`, `resume_active`,
@@ -724,7 +731,9 @@ WebSocket commands, for Home Assistant (the owner is always `home_assistant`):
 - `{"id", "command": "interrupt_begin", "reason"?}` → `{"interruption_id": "<id>"}`.
   It answers within about a second even while an application is launching; the
   pausing finishes in the background and is announced in the next state.
-- `{"id", "command": "interrupt_end", "interruption_id"}` → `{}`. An unknown id does
+- `{"id", "command": "interrupt_begin", "reason"?, "release_audio": true}` →
+  `{"interruption_id", "players": [...]}` (below).
+- `{"id", "command": "interrupt_end", "interruption_id", "resume"?}` → `{}`. An unknown id does
   nothing. `id` stays the request's own id.
 
 A Home Assistant interruption ends only by `interrupt_end` or after 6 hours; a dropped
@@ -732,6 +741,43 @@ WebSocket does not end it, so a network fault never resumes a film.
 
 Players paused for an interruption appear in the snapshot's existing `paused_by_bridge`
 list, like any other pause the bridge made.
+
+### Asking for the sound
+
+A paused player may keep the audio device to itself: Stremio TV's Dolby or DTS passthrough opens
+the ALSA device directly, and a plain pause leaves it open. An interruption begun with
+`release_audio: true` also has the device closed:
+
+- every playing player is paused as always, with `{"command": "pause", "release_audio": true}`
+  where the app lists the capability `release_audio`, and a plain pause elsewhere;
+- a player that is already paused but reports `audio_open: true` gets the same command. It is not
+  held, so `End` never starts it;
+- Music Assistant's player is left alone, as always.
+
+The answer comes once every player that reports `audio_open` has closed the device, and after 3
+seconds in any case, pauses included (an ordinary interruption still answers within 1 second). Set
+a client timeout of at least 4 seconds. It blocks rather than answering "pending" because the
+caller opens its own sound next and needs to know. Work that takes longer goes on in the
+background, and `List` shows the device as it is when asked. Per player it names:
+
+```json
+{"interruption_id": "…",
+ "players": [{"player": "app:stremio", "app": "stremio", "released": true}]}
+```
+
+`released` is `true` (closed), `false` (not closed in time, or playing again) or `null` (the
+app cannot tell: a Stremio TV without the capability, and every MPRIS player). `app` is `null` for
+an MPRIS player the bridge cannot name. An empty list means nothing was playing and nothing
+reported an open device. A Stremio TV without the capability is only paused; it frees the device
+only when its window loses the focus, so nothing confirms it.
+
+Ending an interruption takes the option `resume` (boolean). `false`: its players stay paused, also
+once every other interruption that held them has ended. `true`, or left out: the rules above. An
+interruption that ends because its owner left the bus follows the rules above too.
+
+An explicit player command during the interruption takes the player back as always, and ends the
+wait for it. The bridge logs which apps released the device and, at the end, whether players may
+resume; never titles or the reason.
 
 ## Local command and request interfaces (session bus)
 
@@ -741,7 +787,9 @@ Three more interfaces sit at `/org/bigscreen/Bridge` on the name `org.bigscreen.
 | --- | --- | --- |
 | `org.bigscreen.Bridge.Interruptions` | `Begin(s owner, s reason) → s id` | pause what plays |
 | | `Guard(s owner, s reason) → s id` | pause nothing; resume what paused itself meanwhile |
+| | `Begin(s owner, s reason, s options) → s result` | `options` `{"release_audio": true}`: also free the audio device |
 | | `End(s id)` | end it, resuming per the rules above |
+| | `End(s id, s options)` | `options` `{"resume": false}`: leave its players paused |
 | | `List() → s` | JSON `[{"id", "owner", "reason", "players": [...]}]` |
 | `org.bigscreen.Bridge.Control` | `Execute(s request) → s reply` | allow-listed commands |
 | `org.bigscreen.Bridge.Requests` | `Glance(s request) → s reply` | a camera request for Home Assistant |
@@ -754,6 +802,14 @@ is busy; `End` waits for the pausing to finish first. When the owner's name leav
 bus, its interruptions end as if `End` was called, so a component that crashes never
 leaves the TV paused. A component calls `Begin` before it shows a surface that takes
 the keyboard and `End` after it has given the keyboard back.
+
+D-Bus has no optional arguments, so the forms with options are the same members with one more
+string argument, a JSON object (at most 16 KiB; any other key or type is
+`org.freedesktop.DBus.Error.InvalidArgs`). `Begin` with options returns the JSON object of
+`interrupt_begin` instead of the bare id. A bridge without them answers
+`org.freedesktop.DBus.Error.UnknownMethod`: call the plain form then. In `List` an interruption
+that asked for the sound also has `"release_audio": true` and `"released": {"<player>": true | false |
+null}`, read at that moment, for the players that are still its own.
 
 `Control.Execute` accepts only `get_state`, `focus`, `play`, `pause`, `stop`, `seek`,
 `set_volume`, `mute`, `unmute`, `update_check` and `update_install`, with the arguments and

@@ -25,6 +25,12 @@ from .diagnostics import NULL
 BROWSE_PATH = re.compile(r"[a-z_]{1,32}")
 
 
+def reported_audio(state):
+    """Whether the app holds an audio output (`media.audio_open`); None when it cannot tell."""
+    value = state.get("media", {}).get("audio_open") if state and state.get("ready") else None
+    return value if isinstance(value, bool) else None
+
+
 def validate_page(offset=0, limit=50, path=None):
     if (
         type(offset) is not int
