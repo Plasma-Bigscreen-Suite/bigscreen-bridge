@@ -290,3 +290,74 @@ async def test_existing_commands_are_unchanged():
     await sessions.end(guard)
     assert youtube.calls == ["pause", "play", "pause"]
     assert KEY in sessions.receipts  # still resumable with resume_previously_paused
+
+
+@pytest.mark.parametrize(
+    "at_begin,at_end,plays",
+    [
+        (False, None, False),
+        (False, True, True),  # what `End` says wins, either way
+        (False, False, False),
+        (True, None, True),
+        (True, False, False),
+        (None, None, True),
+    ],
+)
+async def test_what_begin_said_applies_unless_end_says_otherwise(at_begin, at_end, plays):
+    sessions, youtube = await setup()
+    interruption = await sessions.begin("cast", "mirror", resume=at_begin)
+    await sessions.end(interruption, at_end)
+    assert youtube.calls == (["pause", "play"] if plays else ["pause"])
+    assert sessions.receipts == {} and sessions.interruptions == {}
+
+
+@pytest.mark.parametrize("at_begin,plays", [(False, False), (True, True), (None, True)])
+async def test_an_owner_that_vanishes_leaves_what_begin_said(at_begin, plays):
+    sessions, youtube = await setup()
+    await sessions.begin("cast", "mirror", resume=at_begin)
+    await sessions.end_owner("cast")
+    assert youtube.calls == (["pause", "play"] if plays else ["pause"])
+
+
+@pytest.mark.parametrize("cast_first", [True, False])
+@pytest.mark.parametrize("glance_resume", [None, True])
+async def test_one_owner_that_wants_it_paused_is_enough(cast_first, glance_resume):
+    sessions, youtube = await setup()
+    glance = await sessions.begin("glance", "camera", resume=glance_resume)
+    await sessions.begin("cast", "mirror", resume=False)
+    if cast_first:
+        await sessions.end_owner("cast")
+        await sessions.end(glance, glance_resume)
+    else:
+        await sessions.end(glance, glance_resume)
+        await sessions.end_owner("cast")
+    assert youtube.calls == ["pause"] and sessions.receipts == {}
+
+
+async def test_a_vanished_owner_with_a_guard_and_a_paused_film_leaves_it_paused():
+    sessions, youtube = await setup()
+    await sessions.begin("cast", "incoming cast", pause=False)
+    await sessions.begin("cast", "mirror", resume=False)
+    await sessions.end_owner("cast")
+    assert youtube.calls == ["pause"] and sessions.interruptions == {}
+
+
+@pytest.mark.parametrize("at_begin,plays", [(False, False), (True, True), (None, True)])
+async def test_expiry_starts_nothing_and_keeps_paused_what_begin_said(at_begin, plays):
+    """The film resumes, if at all, only when the other owner's interruption ends."""
+    sessions, youtube = await setup()
+    await sessions.begin("cast", "mirror", resume=at_begin)
+    sessions.monotonic.now += 100
+    glance = await sessions.begin("glance", "camera")
+    sessions.monotonic.now += EXPIRY - 50
+    assert [row["owner"] for row in sessions.listing()] == ["glance"]
+    assert youtube.calls == ["pause"]
+    await sessions.end(glance)
+    assert youtube.calls == (["pause", "play"] if plays else ["pause"])
+
+
+async def test_the_listing_shows_what_begin_said():
+    sessions, _ = await setup()
+    for resume in (False, True, None):
+        await sessions.begin("cast", "mirror", resume=resume)
+    assert [row.get("resume", "absent") for row in sessions.listing()] == [False, True, "absent"]
