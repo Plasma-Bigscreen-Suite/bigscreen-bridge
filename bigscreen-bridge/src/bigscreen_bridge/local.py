@@ -7,6 +7,8 @@ All three sit at `/org/bigscreen/Bridge` beside the KWin receiver and the Status
     Guard(s owner, s reason) -> s id   pause nothing; resume what paused itself meanwhile
     End(s id)                          resume what this interruption paused, if still untouched
     List() -> s                        JSON [{"id", "owner", "reason", "players"}]
+    Begin(s owner, s reason, s options) -> s   with options, a JSON object: {"release_audio": bool}
+    End(s id, s options)                                                    {"resume": bool}
   org.bigscreen.Bridge.Control
     Execute(s request) -> s            a small allow-list of the WebSocket commands (and updates)
   org.bigscreen.Bridge.Requests
@@ -89,32 +91,57 @@ def refusal(code, message, request_id=""):
     return envelope({"id": request_id, "ok": False, "error": {"code": code, "message": message}})
 
 
+def parse_options(text, name):
+    """The one boolean option `name` of a JSON object; None when it is not given."""
+    try:
+        options = json.loads(text) if len(text.encode()) <= REQUEST_LIMIT else None
+    except ValueError:
+        options = None
+    if not isinstance(options, dict) or options.keys() - {name}:
+        raise DBusError(ErrorType.INVALID_ARGS, f"The options must be a JSON object with only {name}")
+    if name in options and not isinstance(options[name], bool):
+        raise DBusError(ErrorType.INVALID_ARGS, f"{name} must be boolean")
+    return options.get(name)
+
+
 class InterruptionsInterface(ServiceInterface):
     def __init__(self, begin, end, listing, owned):
         super().__init__(INTERRUPTIONS)
         self.begin, self.end, self.listing, self.owned = begin, end, listing, owned
 
-    async def _start(self, owner, reason, pause):
+    async def _start(self, owner, reason, pause, **options):
         if owner not in COMPONENTS:
             raise DBusError(INVALID_OWNER, "The owner must be glance, ambient, assist or cast")
         if not self.owned(owner):
             # Nobody could be seen to abandon this interruption, so it is refused.
             raise DBusError(UNKNOWN_OWNER, "The owner is not on the session bus")
         try:
-            return await self.begin(owner, reason, pause)
+            return await self.begin(owner, reason, pause, **options)
         except BridgeError as exc:
             raise DBusError(ErrorType.INVALID_ARGS, str(exc)) from exc
 
-    @method()
-    async def Begin(self, owner: "s", reason: "s") -> "s":
-        return await self._start(owner, reason, True)
+    # D-Bus has no optional arguments, so `Begin` and `End` exist twice and the signature of the call
+    # chooses. Introspection lists members by their Python names: the plain forms sort last, which is
+    # what a client that binds by name alone keeps.
+    @method(name="Begin")
+    async def BeginOptions(self, owner: "s", reason: "s", options: "s") -> "s":
+        release_audio = parse_options(options, "release_audio") or False
+        return json.dumps(await self._start(owner, reason, True, release_audio=release_audio))
+
+    @method(name="Begin")
+    async def Begin_(self, owner: "s", reason: "s") -> "s":
+        return (await self._start(owner, reason, True))["interruption_id"]
 
     @method()
     async def Guard(self, owner: "s", reason: "s") -> "s":
-        return await self._start(owner, reason, False)
+        return (await self._start(owner, reason, False))["interruption_id"]
 
-    @method()
-    async def End(self, interruption_id: "s"):
+    @method(name="End")
+    async def EndOptions(self, interruption_id: "s", options: "s"):
+        await self.end(interruption_id, parse_options(options, "resume"))
+
+    @method(name="End")
+    async def End_(self, interruption_id: "s"):
         await self.end(interruption_id)
 
     @method()
