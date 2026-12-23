@@ -808,16 +808,17 @@ error `org.bigscreen.Bridge.Error.InvalidOwner`) whose name is on the bus (else
 (control characters are removed). They reply within a second, also while the bridge
 is busy; `End` waits for the pausing to finish first. When the owner's name leaves the
 bus, its interruptions end as if the plain `End` was called, so a component that crashes never
-leaves the TV paused, unless it gave `Begin` `{"resume": false}`. A component calls `Begin` before it shows a surface that takes
-the keyboard and `End` after it has given the keyboard back.
+leaves the TV paused, unless it gave `Begin` `{"resume": false}`. A component calls `Begin` before
+it shows a surface that takes the keyboard and `End` after it has given the keyboard back.
 
 D-Bus has no optional arguments, so the forms with options are the same members with one more
 string argument, a JSON object (at most 16 KiB; any other key or type is
 `org.freedesktop.DBus.Error.InvalidArgs`). `Begin` with options returns the JSON object of
 `interrupt_begin` instead of the bare id. A bridge without them answers
 `org.freedesktop.DBus.Error.UnknownMethod`: call the plain form then. In `List` an interruption
-begun with `resume` also has `"resume": true | false`, as given to `Begin`, and one that asked for the sound also has `"release_audio": true` and `"released": {"<player>": true | false |
-null}`, read at that moment, for the players that are still its own.
+begun with `resume` also has `"resume": true | false`, as given to `Begin`. One that asked for the
+sound also has `"release_audio": true` and `"released": {"<player>": true | false | null}`, read at
+that moment, for the players that are still its own.
 
 `resume` on `Begin` is newer than the other options. A bridge that has the options but not this one
 refuses it with `org.freedesktop.DBus.Error.InvalidArgs` (over the WebSocket `invalid_request`), and
@@ -827,7 +828,7 @@ not tell the first apart, so just try. A caller that wants the film to stay paus
 1. calls `Begin` with `{"release_audio": true, "resume": false}`. Accepted: done, also if it crashes;
 2. on `InvalidArgs`, calls it again with `{"release_audio": true}`; on `UnknownMethod`, calls the plain
    `Begin`;
-3. after either of these, sends `{"command": "pause", "app": "<app>"}` to `Control.Execute` at once, for
+3. after either of these, sends `{"id", "command": "pause", "app": "<app>"}` to `Control.Execute` at once, for
    every `app` in `players` that is not null (after a plain `Begin`: every app that was playing). An
    explicit command takes the player back, so no interruption resumes it any more, and pausing a
    paused player changes nothing else;
