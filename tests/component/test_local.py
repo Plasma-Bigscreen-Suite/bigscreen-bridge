@@ -20,6 +20,7 @@ from bigscreen_bridge.stremio import StremioHook
 from component_peers import close, until
 from dbus_next import Message, MessageType
 from dbus_next.aio import MessageBus
+from test_release_audio import FakeStremio
 from test_sessions import Registry
 
 AUTH = {"Authorization": "Bearer " + "a" * 48}
@@ -159,7 +160,19 @@ async def test_begin_and_end_with_options_over_the_bus(local, peers):
     assert set(json.loads(reply.body[0])) == {"interruption_id"}
 
 
-@pytest.mark.parametrize("options", ["", "[]", "{", '{"release_audio": 1}', '{"resume": true}', " " * 16385])
+@pytest.mark.parametrize(
+    "options",
+    [
+        "",
+        "[]",
+        "{",
+        '{"release_audio": 1}',
+        '{"resume": null}',
+        '{"release_audio": true, "resume": "no"}',
+        '{"release_audio": true, "later": true}',
+        " " * 16385,
+    ],
+)
 async def test_begin_refuses_options_it_does_not_know(local, peers, options):
     b, _, call = local
     await start(b, peers, "cast")
@@ -175,6 +188,48 @@ async def test_an_owner_that_leaves_ends_its_release(local, peers):
     cast.stop()
     await until(lambda: not b.sessions.interruptions)
     assert b.sessions.mpris.calls == [("mpris::1", "pause"), ("mpris::1", "play")]
+
+
+@pytest.mark.parametrize("options", [{"resume": False}, {"resume": False, "release_audio": True}])
+async def test_an_owner_that_crashes_leaves_the_film_paused_if_begin_said_so(local, peers, options):
+    b, _, call = local
+    cast = await start(b, peers, "cast")
+    reply = await call("Interruptions", "Begin", "cast", "mirror", json.dumps(options))
+    assert ("players" in json.loads(reply.body[0])) == ("release_audio" in options)
+    listed = json.loads((await call("Interruptions", "List")).body[0])
+    assert [row["resume"] for row in listed] == [False]
+    cast.stop()
+    await until(lambda: not b.sessions.interruptions and not b.sessions.receipts)
+    await until(lambda: not b.background)
+    assert b.sessions.mpris.calls == [("mpris::1", "pause")]
+
+
+async def test_end_over_the_bus_uses_what_begin_said_unless_it_says_otherwise(local, peers):
+    b, _, call = local
+    await start(b, peers, "cast")
+    for end, expected in (((), ["pause"]), (('{"resume": true}',), ["pause", "play"])):
+        b.sessions.mpris = Registry({"mpris::1": playing()})
+        reply = await call("Interruptions", "Begin", "cast", "mirror", '{"resume": false}')
+        await call("Interruptions", "End", json.loads(reply.body[0])["interruption_id"], *end)
+        assert [command for _, command in b.sessions.mpris.calls] == expected
+
+
+@pytest.mark.parametrize("options", [(), ('{"release_audio": true}',)])
+async def test_an_explicit_pause_after_begin_keeps_the_film_paused_after_a_crash(local, peers, options):
+    """What docs/protocol.md tells a caller to do with a bridge that does not know `resume` on `Begin`."""
+    b, _, call = local
+    b.sessions.mpris.players = {}
+    b.stremio = film = FakeStremio()
+    cast = await start(b, peers, "cast")
+    await call("Interruptions", "Begin", "cast", "mirror", *options)
+    assert len(film.sent) == 1
+    reply = await execute(call, {"id": "p1", "command": "pause", "app": "stremio"})
+    assert reply["ok"]
+    cast.stop()
+    await until(lambda: not b.sessions.interruptions)
+    await until(lambda: not b.background)
+    assert [command for command, _ in film.sent] == ["pause", "pause"]
+    assert film.open_device is not bool(options)  # a plain pause does not open the device again
 
 
 async def test_clients_hear_about_the_pause(local, peers):
@@ -385,7 +440,8 @@ async def test_release_audio_and_resume_over_the_websocket(local):
     async with http.ws_connect("/ws", headers=AUTH) as ws:
         for request in (
             {"command": "interrupt_begin", "release_audio": "yes"},
-            {"command": "interrupt_begin", "resume": True},
+            {"command": "interrupt_begin", "resume": None},
+            {"command": "interrupt_begin", "release_audio": True, "later": True},
             {"command": "interrupt_end", "interruption_id": "x", "resume": None},
             {"command": "interrupt_end", "interruption_id": "x", "release_audio": True},
         ):
@@ -400,6 +456,23 @@ async def test_release_audio_and_resume_over_the_websocket(local):
         plain = (await ask(ws, id="r3", command="interrupt_begin", release_audio=False))["result"]
         assert set(plain) == {"interruption_id"}
     assert b.sessions.mpris.calls == [("mpris::1", "pause")]
+
+
+@pytest.mark.parametrize("end,expected", [({}, ["pause"]), ({"resume": True}, ["pause", "play"])])
+async def test_resume_at_begin_over_the_websocket(local, end, expected):
+    b, http, _ = local
+    async with http.ws_connect("/ws", headers=AUTH) as ws:
+
+        async def ask(**request):
+            await ws.send_json(request)
+            while (frame := await asyncio.wait_for(ws.receive_json(), 5))["type"] != "result":
+                pass
+            return frame["result"]
+
+        begun = await ask(id="r1", command="interrupt_begin", resume=False)
+        assert set(begun) == {"interruption_id"} and b.sessions.listing()[0]["resume"] is False
+        assert await ask(id="r2", command="interrupt_end", **begun, **end) == {}
+    assert [command for _, command in b.sessions.mpris.calls] == expected
 
 
 async def test_interruptions_need_the_sessions_module(bridge):

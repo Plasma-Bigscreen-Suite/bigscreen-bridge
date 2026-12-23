@@ -7,8 +7,8 @@ All three sit at `/org/bigscreen/Bridge` beside the KWin receiver and the Status
     Guard(s owner, s reason) -> s id   pause nothing; resume what paused itself meanwhile
     End(s id)                          resume what this interruption paused, if still untouched
     List() -> s                        JSON [{"id", "owner", "reason", "players"}]
-    Begin(s owner, s reason, s options) -> s   with options, a JSON object: {"release_audio": bool}
-    End(s id, s options)                                                    {"resume": bool}
+    Begin(s owner, s reason, s options) -> s   options: JSON {"release_audio": bool, "resume": bool}
+    End(s id, s options)                       options: JSON {"resume": bool}
   org.bigscreen.Bridge.Control
     Execute(s request) -> s            a small allow-list of the WebSocket commands (and updates)
   org.bigscreen.Bridge.Requests
@@ -91,17 +91,19 @@ def refusal(code, message, request_id=""):
     return envelope({"id": request_id, "ok": False, "error": {"code": code, "message": message}})
 
 
-def parse_options(text, name):
-    """The one boolean option `name` of a JSON object; None when it is not given."""
+def parse_options(text, *names):
+    """The options of a JSON object that may have the booleans `names`."""
     try:
         options = json.loads(text) if len(text.encode()) <= REQUEST_LIMIT else None
     except ValueError:
         options = None
-    if not isinstance(options, dict) or options.keys() - {name}:
-        raise DBusError(ErrorType.INVALID_ARGS, f"The options must be a JSON object with only {name}")
-    if name in options and not isinstance(options[name], bool):
-        raise DBusError(ErrorType.INVALID_ARGS, f"{name} must be boolean")
-    return options.get(name)
+    if not isinstance(options, dict) or options.keys() - set(names):
+        known = " and ".join(names)
+        raise DBusError(ErrorType.INVALID_ARGS, f"The options must be a JSON object with only {known}")
+    for name, value in options.items():
+        if not isinstance(value, bool):
+            raise DBusError(ErrorType.INVALID_ARGS, f"{name} must be boolean")
+    return options
 
 
 class InterruptionsInterface(ServiceInterface):
@@ -125,8 +127,8 @@ class InterruptionsInterface(ServiceInterface):
     # what a client that binds by name alone keeps.
     @method(name="Begin")
     async def BeginOptions(self, owner: "s", reason: "s", options: "s") -> "s":
-        release_audio = parse_options(options, "release_audio") or False
-        return json.dumps(await self._start(owner, reason, True, release_audio=release_audio))
+        options = parse_options(options, "release_audio", "resume")
+        return json.dumps(await self._start(owner, reason, True, **options))
 
     @method(name="Begin")
     async def Begin_(self, owner: "s", reason: "s") -> "s":
@@ -138,7 +140,7 @@ class InterruptionsInterface(ServiceInterface):
 
     @method(name="End")
     async def EndOptions(self, interruption_id: "s", options: "s"):
-        await self.end(interruption_id, parse_options(options, "resume"))
+        await self.end(interruption_id, **parse_options(options, "resume"))
 
     @method(name="End")
     async def End_(self, interruption_id: "s"):

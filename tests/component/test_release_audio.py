@@ -271,6 +271,19 @@ async def test_a_film_kept_paused_after_a_cast_is_not_resumed_by_the_other_owner
     assert stremio.sent == [PLAIN, RELEASE] and stremio.playback == "paused"
 
 
+@pytest.mark.parametrize("resume,expected", [(False, [RELEASE]), (True, [RELEASE, PLAY])])
+async def test_a_cast_that_crashes_leaves_the_film_as_begin_said(resume, expected, caplog):
+    caplog.set_level(logging.INFO)
+    stremio = FakeStremio()
+    sessions = await setup(stremio)
+    await sessions.begin_release("cast", "mirror", resume=resume)
+    assert sessions.listing()[0]["resume"] is resume
+    await sessions.end_owner("cast")
+    assert stremio.sent == expected and sessions.receipts == {}
+    text = "may resume" if resume else "stay paused"
+    assert f"The interruption of cast ended; its players {text}" in caplog.text
+
+
 async def test_an_ordinary_interruption_neither_releases_nor_shows_it():
     stremio = FakeStremio()
     sessions = await setup(stremio)
