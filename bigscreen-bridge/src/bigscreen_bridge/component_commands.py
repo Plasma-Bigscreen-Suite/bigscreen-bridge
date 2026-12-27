@@ -7,6 +7,7 @@ Bounds are the contract's (section 1 for strings, sections 2 to 4 for each comma
 """
 
 import datetime
+import ipaddress
 import json
 import re
 import sys
@@ -50,9 +51,12 @@ CARD_VALUE = 1e308  # the largest magnitude in a chart
 CARD_CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f]")  # Unicode category Cc
 LAYOUT = re.compile(r"[a-z0-9_]{1,64}")
 REF = re.compile(r"[A-Za-z0-9_-]{22}")
-# The host of a card's image, unless it is an IPv6 address: what Glance's URL parser takes.
-LABEL = r"(?!-)(?:[A-Za-z0-9_-]|[^\x00-\x7f\s]){1,63}"
-HOST = re.compile(rf"{LABEL}(?:\.{LABEL})*\.?")
+# A card's image: the characters a URL may have, then its host (a name or `[IPv6]`) and port. Written
+# out here, as in Glance, because URL libraries differ in what they let pass.
+URL_CHARACTERS = re.compile(r"(?:[!#$&-;=?-\[\]_a-z~]|%[0-9A-Fa-f]{2})+")
+IMAGE = re.compile(r"[Hh][Tt][Tt][Pp][Ss]?://(?:\[([^\]/?#]+)\]|([^\[\]:@/?#]+))(?::([0-9]*))?(?:[/?#].*)?")
+LABEL = r"(?!-)[A-Za-z0-9_-]{1,63}(?<!-)"
+HOST = re.compile(rf"(?=.{{1,253}}\Z){LABEL}(?:\.{LABEL})*\.?")
 # An origin as Glance reports it: lower-case scheme and host, the port always written out.
 ORIGIN = re.compile(r"https?://(?:[a-z0-9.-]{1,253}|\[[0-9a-f:.]{2,45}\]):[0-9]{1,5}")
 
@@ -216,11 +220,21 @@ def card_whole(low, high):
 
 def _picture(value):
     card_text(1, 1024)(value)
-    url(value)
-    # `urlsplit` skips leading spaces and takes nearly anything as a host.
-    host = urlsplit(value).hostname
-    if value[:4].lower() != "http" or not (":" in host or HOST.fullmatch(host)):
-        raise invalid("Invalid URL")
+    parts = IMAGE.fullmatch(value) if URL_CHARACTERS.fullmatch(value) else None
+    if not parts:
+        raise invalid("Invalid image URL")
+    address, host, port = parts.groups()
+    if port and not 1 <= int(port) <= 65535:
+        raise invalid("Invalid image port")
+    try:
+        if address:
+            ipaddress.IPv6Address(address)
+        elif host.removesuffix(".").rpartition(".")[2].isdecimal():  # numbers at the end: no name
+            ipaddress.IPv4Address(host)
+        elif not HOST.fullmatch(host):
+            raise invalid("Invalid image host")
+    except ValueError as exc:
+        raise invalid("Invalid image host") from exc
 
 
 # A card's layout -> its items' (required, optional) keys, and the most items it takes.

@@ -701,11 +701,15 @@ A card is judged in this order, as Glance judges it:
 A `ref` is 22 characters of `[A-Za-z0-9_-]`, made by the client; the bridge does not know what it
 stands for. Whole numbers may be written with a fraction of zero (`6.0`); `true` and `false` are never
 numbers. No text, `image` included, has a control character (U+0000-U+001F, U+007F-U+009F; so no line
-break) or a lone surrogate. An `image` is `http` or `https` with a valid host and port and without user
-name or password; the bridge does not check that Glance trusts its origin, and Glance shows a text tile
-when it does not. What passes reaches Glance unchanged. A WebSocket message to the bridge is at most
-16 KiB as sent, so a client sends such text as UTF-8 rather than as `\u` escapes,
-which can triple its size.
+break) or a lone surrogate. Lengths count characters (Unicode code points), so 120 emoji fit in 120.
+
+An `image` is `http` or `https`, in ASCII without spaces or any of ``" < > \ ^ ` { | }``, and with two hex
+digits after every `%`. Its host is a name or an IP address, its port, if any, 1 to 65535, and there is no
+`@` before the path. Anything else is `invalid_request`. The bridge does not check that Glance trusts the
+origin; Glance shows a text tile when it does not.
+
+What passes reaches Glance unchanged. A WebSocket message to the bridge is at most 16 KiB as sent, so a
+client sends such text as UTF-8 rather than as `\u` escapes, which can triple its size.
 
 Voice timers need no bridge command or event of their own. Home Assistant keeps the timers of
 the television's device and tells Assist about them over Assist's own Home Assistant

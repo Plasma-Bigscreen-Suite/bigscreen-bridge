@@ -384,12 +384,21 @@ CARD_TEXTS = {
 }
 
 
+@pytest.mark.parametrize("make", [make for name, make in CARD_TEXTS.items() if name != "poster image"])
+def test_card_text_counts_characters_not_utf16_or_bytes(make):
+    wide = "\U0001f3ac"  # two UTF-16 units, four bytes
+    plain = [passes(make("x" * n)) for n in range(1, 602)]
+    assert [passes(make(wide * n)) for n in range(1, 602)] == plain
+    assert True in plain and False in plain
+
+
 @pytest.mark.parametrize("make", CARD_TEXTS.values(), ids=CARD_TEXTS.keys())
 def test_no_control_character_in_any_card_text(make):
     for character in map(chr, [*range(0x20), *range(0x7F, 0xA0), 0xD800, 0xDFFF]):
         assert not passes(make(f"a{character}b")), hex(ord(character))
-    for character in "~\xa0\xad\u2028\U0001f3ac":
-        assert passes(make(f"a{character}b")), hex(ord(character))
+    if make is not CARD_TEXTS["poster image"]:  # an address is ASCII only
+        for character in "~\xa0\xad\u2028\U0001f3ac":
+            assert passes(make(f"a{character}b")), hex(ord(character))
 
 
 @pytest.mark.parametrize(
@@ -399,12 +408,16 @@ def test_no_control_character_in_any_card_text(make):
         "http://tv/a.jpg",
         "https://i_1.example./a.jpg",
         "https://192.168.1.2:8123/a.jpg?token=x@y#z",
-        "https://i.example:0/a.jpg",
+        "https://i.example:1/a.jpg",
         "https://i.example:65535/a.jpg",
         "https://i.example:/a.jpg",
         "https://[fd00::1]:8123/a.jpg",
-        "https://m\xfcnchen.example/a.jpg",
-        "https://\U0001f3ac.example/a.jpg",
+        "https://xn--mnchen-3ya.example/a.jpg",
+        "https://i.example",
+        "https://i.example?a=[b]",
+        "https://i.example#a@b",
+        "https://i.example/%C3%bc%20.jpg",
+        "https://1.example.2a/a.jpg",
         "https://" + "l" * 63 + ".example/a.jpg",
     ],
 )
@@ -424,7 +437,11 @@ def test_well_formed_images_pass(image):
         "https:i.example/a.jpg",
         "https:///a.jpg",
         "https://:8123/a.jpg",
+        "https://:@i.example/a.jpg",
+        "https://@i.example/a.jpg",
+        "https://i.example:0/a.jpg",
         "https://i.example:65536/a.jpg",
+        "https://i.example:+80/a.jpg",
         "https://i.example:-1/a.jpg",
         "https://i.example:port/a.jpg",
         "https://i.example:80:80/a.jpg",
@@ -436,6 +453,15 @@ def test_well_formed_images_pass(image):
         "https://.example/a.jpg",
         "https://./a.jpg",
         "https://-i.example/a.jpg",
+        "https://i-.example/a.jpg",
+        "https://192.168.1.999/a.jpg",
+        "https://192.168.1/a.jpg",
+        "https://" + "l.ab" * 64 + "/a.jpg",
+        "https://m\xfcnchen.example/a.jpg",
+        "https://i.example/\xfc.jpg",
+        "https://i.example/a%",
+        "https://i.example/a%2",
+        "https://i.example/a%zz.jpg",
         "https://i<b>.example/a.jpg",
         "https://i.example\\b/a.jpg",
         "https://i%41.example/a.jpg",
@@ -443,10 +469,21 @@ def test_well_formed_images_pass(image):
         "https://[fd00::1/a.jpg",
         "https://[fd00::g]/a.jpg",
         "https://[fd00::1]x/a.jpg",
+        "https://[192.168.1.2]/a.jpg",
+        "https://[]/a.jpg",
+        "https://i[1].example/a.jpg",
     ],
 )
 def test_malformed_images_are_refused(image):
     assert code(run, item("poster_grid", image=image)) == "invalid_request"
+
+
+@pytest.mark.parametrize("part", ["/", "?", "#"])
+def test_image_characters(part):
+    taken = [
+        chr(n) for n in range(0x100) if passes(item("poster_grid", image=f"https://i.example{part}{chr(n)}"))
+    ]
+    assert taken == [chr(n) for n in range(0x21, 0x7F) if chr(n) not in '"%<>\\^`{|}']
 
 
 def test_card_needs_a_glance_that_lists_it():
