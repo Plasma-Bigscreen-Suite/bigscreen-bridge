@@ -8,6 +8,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 from bigscreen_bridge.adapters import BridgeError
+from bigscreen_bridge.local import CONTROL_COMMANDS
 from bigscreen_bridge.vacuumtube import VacuumTubeHook
 
 VIDEO = "M7lc1UVf-VE"
@@ -147,3 +148,183 @@ async def test_missing_and_symlink_socket_are_unavailable(tmp_path):
     native.socket_path = tmp_path / "link.sock"
     with pytest.raises(BridgeError):
         await native.request("get_state")
+
+
+# --- the results of a search --------------------------------------------------------------
+
+AUTH = {"Authorization": "Bearer " + "a" * 48}
+RESULTS = [
+    {"video_id": VIDEO, "title": "Second thoughts", "channel": "A Channel"},
+    {"video_id": "-_abcdefghi", "title": "", "channel": "Ünïcode ✓"},
+    {"video_id": "zzzzzzzzzzz", "title": "t" * 200, "channel": "c" * 200},
+]
+SEARCH = {"id": "s1", "command": "search_results", "app": "vacuumtube"}
+
+
+class Peer:
+    """VacuumTube behind its real socket, with a search on screen; keeps the requests it gets."""
+
+    def __init__(self):
+        self.capabilities, self.requests = ["pause", "search_results"], []
+        self.reply = {"query": "cats", "results": RESULTS}
+        self.error = None
+
+    async def serve(self, reader, writer):
+        request = json.loads(await reader.readline())
+        self.requests.append(request)
+        response = {"id": request["id"], "ok": True, "result": self.reply}
+        if request["command"] == "get_state":
+            response["result"] = {
+                "protocol": 1,
+                "ready": True,
+                "content_types": ["video", "search"],
+                "capabilities": self.capabilities,
+                "media": {"state": "idle"},
+            }
+        elif self.error:
+            response = {"id": request["id"], "ok": False, "error": self.error}
+        writer.write(json.dumps(response).encode() + b"\n")
+        await writer.drain()
+        writer.close()
+
+
+@pytest.fixture
+async def searched(bridge):
+    b, http = bridge
+    peer = Peer()
+    with tempfile.TemporaryDirectory(prefix="vt-", dir="/tmp") as directory:
+        path = Path(directory) / "vacuumtube.sock"
+        server = await asyncio.start_unix_server(peer.serve, path=path)
+        path.chmod(0o600)
+        b.vacuumtube = VacuumTubeHook(socket_path=path)
+        await b.vacuumtube.refresh()
+        peer.requests.clear()
+        yield b, http, peer
+        server.close()
+        await server.wait_closed()
+    assert b.wm.focused == [] and b.launch_tasks == {}  # read-only, whatever the answer was
+
+
+def listed(b, app="vacuumtube"):
+    return next(entry for entry in b.snapshot()["apps"] if entry["id"] == app)["capabilities"]
+
+
+async def test_the_search_results_come_back_in_order(searched):
+    b, http, peer = searched
+    async with http.ws_connect("/ws", headers=AUTH) as ws:
+        await ws.receive_json()
+        await ws.send_json(SEARCH)
+        reply = await asyncio.wait_for(ws.receive_json(), 5)
+    assert reply == {
+        "type": "result",
+        "id": "s1",
+        "ok": True,
+        "result": {"app": "vacuumtube", "query": "cats", "results": RESULTS},
+    }
+    assert [request["command"] for request in peer.requests] == ["get_state", "list_results"]
+    assert set(peer.requests[1]) == {"id", "command"}
+    assert "search_results" in listed(b)
+    assert "search_results" not in CONTROL_COMMANDS
+
+
+async def test_only_youtube_lists_the_ability(bridge):
+    b, _ = bridge
+    b.vacuumtube, b.stremio = hook(), hook()
+    for app in (b.vacuumtube, b.stremio):
+        app.state["capabilities"].append("search_results")
+    assert "search_results" in listed(b) and "search_results" not in listed(b, "stremio")
+
+
+async def test_without_a_search_on_screen_there_is_nothing_to_select(searched):
+    _, http, peer = searched
+    peer.capabilities = ["pause"]
+    async with http.ws_connect("/ws", headers=AUTH) as ws:
+        await ws.receive_json()
+        await ws.send_json(SEARCH)
+        # The read found that the search has gone, which other clients must hear too.
+        state, reply = [await asyncio.wait_for(ws.receive_json(), 5) for _ in range(2)]
+    assert "search_results" not in next(a for a in state["apps"] if a["id"] == "vacuumtube")["capabilities"]
+    assert reply["error"] == {"code": "unsupported", "message": "No selectable results are on screen"}
+    assert [request["command"] for request in peer.requests] == ["get_state"]
+
+
+async def test_a_vacuumtube_that_has_closed_has_no_results(searched):
+    b, _, peer = searched
+    b.vacuumtube.socket_path = b.vacuumtube.socket_path.with_name("gone.sock")
+    with pytest.raises(BridgeError, match="No selectable results") as refused:
+        await b.execute(SEARCH)
+    assert refused.value.code == "unsupported" and peer.requests == []
+
+
+def row(**changes):
+    return {"query": "cats", "results": [RESULTS[0], {**RESULTS[0], **changes}]}
+
+
+@pytest.mark.parametrize(
+    "reply",
+    [
+        ["cats"],
+        {"results": RESULTS},
+        {"query": 7, "results": RESULTS},
+        {"query": "q" * 201, "results": RESULTS},
+        {"query": "cats"},
+        {"query": "cats", "results": {"0": RESULTS[0]}},
+        {"query": "cats", "results": [RESULTS[0]] * 13},
+        {"query": "cats", "results": ["M7lc1UVf-VE"]},
+        {"query": "cats", "results": [{"video_id": VIDEO, "title": "No channel"}]},
+        row(video_id=7),
+        row(video_id=VIDEO + "x"),
+        row(video_id=VIDEO + "\n"),
+        row(video_id="../../../etc"),
+        row(title=None),
+        row(title="t" * 201),
+        row(title="two\nlines"),
+        row(channel=["A"]),
+        row(channel="c" * 201),
+        row(channel="bell\x07"),
+        row(channel="c1\x85"),
+        row(title="x" * 70000),  # longer than the bridge reads
+    ],
+)
+async def test_a_malformed_answer_is_refused(searched, reply):
+    b, _, peer = searched
+    peer.reply = reply
+    with pytest.raises(BridgeError) as refused:
+        await b.execute(SEARCH)
+    assert refused.value.code == "invalid_response"
+
+
+async def test_twelve_results_are_the_most_and_unknown_keys_stay_out(searched):
+    b, _, peer = searched
+    peer.reply = {"query": "q" * 200, "results": [{**RESULTS[0], "url": "https://x"}] * 12, "more": True}
+    result = await b.execute(SEARCH)
+    assert result == {"app": "vacuumtube", "query": "q" * 200, "results": [RESULTS[0]] * 12}
+
+
+async def test_a_refusal_of_the_app_is_passed_on(searched):
+    b, _, peer = searched
+    peer.error = {"code": "not_ready", "message": "The results are still loading"}
+    with pytest.raises(BridgeError, match="still loading") as refused:
+        await b.execute(SEARCH)
+    assert refused.value.code == "not_ready"
+
+
+@pytest.mark.parametrize("app", ["stremio", "flimmer", "couchside", "nope", None, ["vacuumtube"]])
+async def test_another_app_has_no_search_results(searched, app):
+    b, _, peer = searched
+    b.stremio = hook()
+    b.stremio.state["capabilities"].append("search_results")
+    with pytest.raises(BridgeError) as refused:
+        await b.execute({**SEARCH, "app": app})
+    assert refused.value.code == "unsupported" and peer.requests == []
+    b.stremio.control.assert_not_awaited()
+
+
+async def test_search_results_without_the_hook_or_with_arguments(bridge):
+    b, _ = bridge
+    with pytest.raises(BridgeError) as refused:
+        await b.execute(SEARCH)
+    assert refused.value.code == "unsupported"
+    with pytest.raises(BridgeError) as refused:
+        await b.execute({**SEARCH, "query": "dogs"})
+    assert refused.value.code == "invalid_request"

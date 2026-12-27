@@ -166,6 +166,7 @@ class Adapter:
     parse_open: callable  # validated request -> arguments for `deliver`
     deliver: str = "open"  # hook coroutine that performs the navigation
     commands: tuple = ()  # player commands the app may negotiate
+    abilities: tuple = ("release_audio",)  # what else it may negotiate; not player commands
     resume: bool = False
     owner: str | None = None  # an external playback owner; never add transport controls
 
@@ -187,7 +188,14 @@ ADAPTERS = {
             "stremio", "stremio_", (), _open_stremio, commands=("play", "pause", "stop", "seek"), resume=True
         ),
         Adapter("flimmer", "flimmer_", ("channel",), _open_flimmer, commands=("play", "pause", "stop")),
-        Adapter("vacuumtube", "youtube_", (), _open_youtube, commands=PLAYER_COMMANDS),
+        Adapter(
+            "vacuumtube",
+            "youtube_",
+            (),
+            _open_youtube,
+            commands=PLAYER_COMMANDS,
+            abilities=("release_audio", "search_results"),
+        ),
     )
 }
 
@@ -261,8 +269,9 @@ class Bridge:
             and (loaded or c.startswith("volume_"))
             and (c != "seek" or media.get("duration", 0) > 0)
         ]
-        # Not a player command: it says the bridge can have the app close the audio device.
-        app["capabilities"] += [c for c in ("release_audio",) if c in negotiated]
+        # `release_audio`: the bridge can have the app close the audio device.
+        # `search_results`: a search with results is on screen, for the command of that name.
+        app["capabilities"] += [c for c in adapter.abilities if c in negotiated]
 
     def active_app(self):
         """The snapshot's `active_app`: the app whose window is active, or the one under Glance."""
@@ -696,6 +705,21 @@ class Bridge:
             await self.notify()
             return result
 
+    async def search_results(self, request):
+        """The videos of the YouTube search on screen. Read-only: no focus, launch or `self.lock`."""
+        if request.keys() - {"id", "command", "app"}:
+            raise BridgeError("invalid_request", "Unexpected command arguments")
+        hook = self.hook("vacuumtube") if request.get("app") == "vacuumtube" else None
+        if hook is None:
+            raise BridgeError("unsupported", "No search results for this application")
+        previous = significant(self.snapshot())
+        try:
+            return {"app": "vacuumtube", **await hook.search_results()}
+        finally:
+            # The service's loop compares with what it read last, so it would miss a change read here.
+            if previous != significant(self.snapshot()):
+                await self.notify()
+
     async def component_command(self, request):
         """Validate, then forward as one `Execute`. No `self.lock`: a cold launch holds it for 25 s."""
         name, target = COMPONENT_COMMANDS[request["command"]]
@@ -801,6 +825,8 @@ class Bridge:
             return {}
         if command in UPDATE_COMMANDS:
             return await self.update_command(request)
+        if command == "search_results":
+            return await self.search_results(request)
         if command == "diagnostics":
             if request.keys() - {"id", "command"}:
                 raise BridgeError("invalid_request", "Unexpected command arguments")

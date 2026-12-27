@@ -367,6 +367,25 @@ listener alone is insufficient evidence. Startup transitions can discard links,
 so the app retries the same fixed content request for a bounded 18 seconds.
 Selection acknowledgements do not guarantee successful network playback.
 
+`search_results` reads the videos of the search on screen, for a client that lets someone pick one:
+
+```json
+{"id": "r1", "command": "search_results", "app": "vacuumtube"}
+{"type": "result", "id": "r1", "ok": true, "result": {"app": "vacuumtube", "query": "cats",
+ "results": [{"video_id": "M7lc1UVf-VE", "title": "…", "channel": "…"}]}}
+```
+
+The order is the app's; open one with `open`, `content_type: video` and its `video_id`. The command only
+reads: it never launches or focuses the app or changes playback, and `Control.Execute` does not have
+it. Any other app is `unsupported`, and so is a VacuumTube whose state does not have the capability
+`search_results`, which it lists only while a search with results is on screen. The app's entry in
+`apps` repeats that capability (it is not a player command), but may be some seconds behind: the
+command reads the app itself, so just ask. Its hook command is `list_results`, without arguments,
+answering `{"query", "results"}`. The bridge passes on only the keys above and refuses with
+`invalid_response` an answer with a `query` over 200 characters, more than 12 results, a video ID
+that is not 11 URL-safe characters, or a title or channel that is over 200 characters or has a
+control character. An error of the app itself is passed on.
+
 Media includes real video ID, title, fixed-host thumbnail, state, position,
 duration and UTC observation time. Navigation `view` includes semantic kind and,
 when applicable, the actual search query or playlist ID. Capabilities negotiate
