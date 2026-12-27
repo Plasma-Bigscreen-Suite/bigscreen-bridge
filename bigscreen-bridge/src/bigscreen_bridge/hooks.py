@@ -86,9 +86,12 @@ class Hook:
         """Send `payload` and return the app's raw reply; `request` sets the deadline."""
         raise NotImplementedError
 
+    def encode(self, request):
+        return json.dumps(request)
+
     async def request(self, command, request_id=None, **kwargs):
         request_id = request_id or str(uuid.uuid4())
-        payload = json.dumps({"id": request_id, "command": command, **kwargs})
+        payload = self.encode({"id": request_id, "command": command, **kwargs})
         try:
             async with asyncio.timeout(self.timeouts.get(command, self.timeout)):
                 raw = await self.transport(payload)

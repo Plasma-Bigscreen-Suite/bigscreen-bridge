@@ -573,7 +573,8 @@ sections 1 to 6). The snapshot gains two keys:
   owner and its last `get_state` was valid: `protocol` 1, the right `component`, a known
   `state`, a boolean `ready`, `capabilities` a list of strings, and at most 16 KiB of
   JSON. Anything else counts as absent. A component that leaves the bus disappears at once.
-- `features`: `["cast", "components", "events", "interruption_list", "interruptions", "overlay_lifecycle"]`.
+- `features`: `["cards", "cast", "components", "events", "interruption_list", "interruptions",
+  "overlay_lifecycle"]`.
 
 Both keys are new; a client that does not know them ignores them. Component state
 carries no clock, so a change in it is always pushed.
@@ -657,6 +658,44 @@ unchanged in `components.glance`.
 
 Camera content sent by a client must carry `sources`; only Home Assistant can make
 them (see Events, `glance_request`).
+
+### Cards
+
+`features` lists `cards` for a bridge whose `glance_show` takes `content.type` `card`: text, rows, a
+list, posters, a chart, a comparison or steps. The bridge sends it only to a Glance whose `get_state`
+has `card_schema` 1 and the card's layout in `card_layouts`; any other Glance, and a card whose
+`schema` is not 1, is `unsupported`. `glance_open` takes no card, and the television cannot request
+one.
+
+| Key | Value |
+| --- | --- |
+| `type`, `schema` | `card`, `1` |
+| `layout` | `text`, `key_value`, `list`, `poster_grid`, `chart`, `comparison`, `steps` |
+| `title` | 1 to 200 characters |
+| `summary` | 1 to 500 characters; optional while `state` is `ready`, else required |
+| `state` | `ready` (the default), `empty`, `offline`, `error` |
+| `items` | `ready`: 1 to 24 (`poster_grid` and `comparison`: 12); any other state: left out or `[]` |
+| `page_size` | 1 to 8, whole; optional |
+| `expires` | 5 to 3600, whole seconds; required when an item or action has a `ref` |
+| `actions` | up to 4 of `{"label": 1 to 40 characters, "ref"}`; optional |
+| `columns` | `comparison` only, and required there: 2 to 4 texts of 1 to 64 characters |
+| `unit` | `chart` only: 1 to 16 characters; optional |
+
+| Layout | Item (`?`: optional; the numbers are characters) |
+| --- | --- |
+| `text` | `text` 1 to 600 |
+| `key_value` | `label` 1 to 64, `value` 1 to 120 (text), `unit`? 1 to 16 |
+| `list` | `label` 1 to 120, `detail`? 1 to 160, `ref`? |
+| `poster_grid` | `label` 1 to 120, `detail`? 1 to 80, `image`? an `http(s)` URL of at most 1024, `ref`? |
+| `chart` | `label` 1 to 32, `value` a finite number |
+| `comparison` | `label` 1 to 64, `values` one text of 0 to 64 per column |
+| `steps` | `text` 1 to 400, `detail`? 1 to 160 |
+
+A `ref` is 22 characters of `[A-Za-z0-9_-]`, made by the client; the bridge does not know what it
+stands for. Texts have no control characters. An unknown key anywhere, a value out of bounds, and a
+card above 12000 bytes (compact JSON, UTF-8) are `invalid_request`. What passes reaches Glance
+unchanged. A WebSocket message to the bridge is at most 16 KiB as sent, so a client sends such text
+as UTF-8 rather than as `\u` escapes, which can triple its size.
 
 Voice timers need no bridge command or event of their own. Home Assistant keeps the timers of
 the television's device and tells Assist about them over Assist's own Home Assistant

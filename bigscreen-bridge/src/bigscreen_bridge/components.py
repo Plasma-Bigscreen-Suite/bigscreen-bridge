@@ -24,7 +24,15 @@ STATES = {
     "cast": ("idle", "starting", "degraded", "opening", "ready", "playing", "paused"),
 }
 STATE_LIMIT = 16384  # bytes of JSON
-FEATURES = ["cast", "components", "events", "interruption_list", "interruptions", "overlay_lifecycle"]
+FEATURES = [
+    "cards",
+    "cast",
+    "components",
+    "events",
+    "interruption_list",
+    "interruptions",
+    "overlay_lifecycle",
+]
 
 
 class ComponentHook(DBusHook):
@@ -38,6 +46,15 @@ class ComponentHook(DBusHook):
         self.object_path = f"/org/bigscreen/{self.label}"
         self.owner = None  # the unique name that owns `bus_name`, or None
         self.on_owner_lost = lambda: None
+
+    def encode(self, request):
+        """Text as itself: escaped, a card in another script would exceed the 16 KiB Glance reads."""
+        payload = json.dumps(request, ensure_ascii=False)
+        try:
+            payload.encode()
+        except UnicodeEncodeError:  # half a surrogate pair can only be sent as an escape
+            return super().encode(request)
+        return payload
 
     async def subscribe(self):
         await super().subscribe()

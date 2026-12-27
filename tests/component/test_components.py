@@ -11,10 +11,18 @@ from bigscreen_bridge.adapters import BridgeError
 from bigscreen_bridge.components import NAMES, STATE_LIMIT, Components
 from bigscreen_bridge.server import significant
 from bigscreen_bridge.sessions import SessionController
-from component_peers import state_of, until
+from component_peers import CARDS, state_of, until
 from test_sessions import Registry
 
-FEATURES = ["cast", "components", "events", "interruption_list", "interruptions", "overlay_lifecycle"]
+FEATURES = [
+    "cards",
+    "cast",
+    "components",
+    "events",
+    "interruption_list",
+    "interruptions",
+    "overlay_lifecycle",
+]
 
 
 async def on_bus(connection):
@@ -191,6 +199,72 @@ async def test_a_command_is_forwarded_as_one_execute(wired):
     assert glance.requests == [{"id": "c1", "command": "show", "content": NOTE, "duration": 5}]
     assert [frame["type"] for frame in states] == ["state"]
     assert states[0]["components"]["glance"] == glance.state
+
+
+CARD = {
+    "type": "card",
+    "schema": 1,
+    "layout": "list",
+    "title": "Über \U0001f3ac",
+    "summary": "Zwei Filme",
+    "expires": 300,
+    "items": [{"label": "Alien", "detail": "1979", "ref": "A" * 22}, {"label": "Aliens"}],
+    "actions": [{"label": "Weiter", "ref": "b_-" + "0" * 19}],
+}
+
+
+async def test_card_is_forwarded_unchanged(wired):
+    _, http, start = wired
+    glance = await start("glance", state_of("glance", **CARDS))
+    glance.replies["show"] = {"overlay_id": "ov-1"}
+    async with http.ws_connect("/ws", headers=AUTH) as ws:
+        await ws.receive_json()
+        reply, _ = await ask(ws, {"id": "c1", "command": "glance_show", "content": CARD, "key": "couchloom"})
+    assert reply["ok"] and reply["result"] == {"overlay_id": "ov-1"}
+    assert glance.requests == [{"id": "c1", "command": "show", "content": CARD, "key": "couchloom"}]
+
+
+async def test_a_card_never_reaches_a_glance_without_cards(wired):
+    _, http, start = wired
+    glance = await start("glance")
+    async with http.ws_connect("/ws", headers=AUTH) as ws:
+        await ws.receive_json()
+        reply, _ = await ask(ws, {"id": "c1", "command": "glance_show", "content": CARD})
+    assert reply["error"]["code"] == "unsupported"
+    assert glance.requests == []
+
+
+async def test_the_largest_card_fits_what_glance_reads(wired):
+    """Glance reads at most 16 KiB, which a card at its own limit would exceed if it were escaped."""
+    b, http, start = wired
+    glance = await start("glance", state_of("glance", **CARDS))
+    hook, sent = b.components.hooks["glance"], []
+    transport = hook.transport
+
+    async def measured(payload):
+        sent.append(payload)
+        return await transport(payload)
+
+    hook.transport = measured
+    card = {**CARD, "items": [{"label": "\u6620" * 120, "detail": "\u753b" * 40}] * 22}
+    request = {"id": "c1", "command": "glance_show", "content": card}
+    async with http.ws_connect("/ws", headers=AUTH) as ws:
+        await ws.receive_json()
+        await ws.send_str(json.dumps(request, ensure_ascii=False))
+        async with asyncio.timeout(5):
+            while (reply := await ws.receive_json())["type"] != "result":
+                pass
+    assert reply["ok"], reply
+    assert glance.requests == [{"id": "c1", "command": "show", "content": card}]
+    assert len(json.dumps(card)) > 16384 > len(sent[0].encode()) > 11000
+
+
+async def test_half_a_character_in_another_command_still_reaches_glance(wired):
+    b, _, start = wired
+    glance = await start("glance")
+    note = {**NOTE, "message": "\ud83d"}  # valid JSON as an escape, but not UTF-8
+    await b.execute({"id": "c1", "command": "glance_show", "content": note})
+    assert glance.requests == [{"id": "c1", "command": "show", "content": note}]
 
 
 @pytest.mark.parametrize(

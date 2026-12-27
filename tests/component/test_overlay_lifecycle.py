@@ -185,6 +185,7 @@ async def test_a_client_that_connects_later_reads_the_overlay_and_hears_nothing_
         received = await frames(ws)
     assert first["type"] == "state"
     assert first["features"] == [
+        "cards",
         "cast",
         "components",
         "events",

@@ -7,6 +7,7 @@ Bounds are the contract's (section 1 for strings, sections 2 to 4 for each comma
 """
 
 import datetime
+import json
 import re
 import sys
 from urllib.parse import urlsplit
@@ -44,6 +45,8 @@ ENTITY = re.compile(r"camera\.[a-z0-9_]{1,255}")
 DATE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
 CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 SOURCE_LIMIT = 8  # camera sources; Home Assistant sends three at most
+CARD_LIMIT = 12000  # bytes of a card as compact UTF-8 JSON; Glance reads at most 16 KiB a request
+REF = re.compile(r"[A-Za-z0-9_-]{22}")
 # An origin as Glance reports it: lower-case scheme and host, the port always written out.
 ORIGIN = re.compile(r"https?://(?:[a-z0-9.-]{1,253}|\[[0-9a-f:.]{2,45}\]):[0-9]{1,5}")
 
@@ -184,6 +187,82 @@ def experience(name, params, state, television=False):
     EXPERIENCES[name]({} if params is MISSING and name == "tv-controls" else params, television)
 
 
+def _finite(value):
+    number(-sys.float_info.max, sys.float_info.max)(value)
+
+
+def _picture(value):
+    text(1, 1024)(value)
+    url(value)
+
+
+# A card's layout -> its items' (required, optional) keys, and the most items it takes.
+CARD_ITEMS = {
+    "text": ({"text": text(1, 600)}, {}, 24),
+    "key_value": ({"label": text(1, 64), "value": text(1, 120)}, {"unit": text(1, 16)}, 24),
+    "list": ({"label": text(1, 120)}, {"detail": text(1, 160), "ref": matching(REF)}, 24),
+    "poster_grid": (
+        {"label": text(1, 120)},
+        {"detail": text(1, 80), "image": _picture, "ref": matching(REF)},
+        12,
+    ),
+    "chart": ({"label": text(1, 32), "value": _finite}, {}, 24),
+    "comparison": ({"label": text(1, 64), "values": listing(text(0, 64), 2, 4)}, {}, 12),
+    "steps": ({"text": text(1, 400)}, {"detail": text(1, 160)}, 24),
+}
+CARD_ACTION = {"label": text(1, 40), "ref": matching(REF)}
+
+
+def _is_one(value):
+    return type(value) is int and value == 1  # `True == 1`
+
+
+def card(value, state):
+    """A card of schema 1, for a Glance that lists its layout."""
+    try:
+        size = len(json.dumps(value, separators=(",", ":"), ensure_ascii=False).encode())
+    except UnicodeEncodeError as exc:  # half a surrogate pair
+        raise invalid("Invalid text") from exc
+    if size > CARD_LIMIT:
+        raise invalid(f"A card is at most {CARD_LIMIT} bytes")
+    # First: a later schema may have keys and layouts that are unknown here.
+    if "schema" in value and not _is_one(value["schema"]):
+        raise BridgeError("unsupported", "The bridge cannot check this card schema")
+    layout = value.get("layout")
+    choice(*CARD_ITEMS)(layout)
+    layouts = state.get("card_layouts")
+    if not _is_one(state.get("card_schema")) or not isinstance(layouts, list) or layout not in layouts:
+        raise BridgeError("unsupported", "This Glance does not show this card")
+    item_required, item_optional, most = CARD_ITEMS[layout]
+    # Any other state than `ready` shows the summary in place of the items.
+    ready = value.get("state", "ready") == "ready"
+    items = listing(
+        lambda item: fields(item, item_required, item_optional, "card item"),
+        *((1, most) if ready else (0, 0)),
+    )
+    required = {"type": anything, "schema": anything, "layout": anything, "title": TITLE}
+    optional = {
+        "summary": text(1, 500),
+        "state": choice("ready", "empty", "offline", "error"),
+        "items": items,
+        "page_size": number(1, 8, integer=True),
+        "expires": number(5, 3600, integer=True),
+        "actions": listing(lambda action: fields(action, CARD_ACTION, {}, "card action"), 0, 4),
+    }
+    if layout == "comparison":
+        required["columns"] = listing(text(1, 64), 2, 4)
+    if layout == "chart":
+        optional["unit"] = text(1, 16)
+    needed = "items" if ready else "summary"
+    required[needed] = optional.pop(needed)
+    fields(value, required, optional, "card")
+    rows = value.get("items", [])
+    if layout == "comparison" and any(len(row["values"]) != len(value["columns"]) for row in rows):
+        raise invalid("A compared row needs one value per column")
+    if "expires" not in value and (value.get("actions") or any("ref" in row for row in rows)):
+        raise invalid("A card with a ref needs expires")
+
+
 def content(value, state, television=False):
     kind = value.get("type") if isinstance(value, dict) else None
     if television and kind != "camera":
@@ -191,6 +270,8 @@ def content(value, state, television=False):
     if kind == "camera":
         rest = {key: item for key, item in value.items() if key != "type"}
         return camera(rest, television)
+    if kind == "card":
+        return card(value, state)
     kinds = {
         "image": ({"url": url}, {"title": TITLE}),
         "video": ({"url": url}, {"title": TITLE}),
@@ -225,7 +306,7 @@ def _sensor_value(value):
     if isinstance(value, str):
         text(1, 64)(value)
     else:
-        number(-sys.float_info.max, sys.float_info.max)(value)  # any finite number
+        _finite(value)
 
 
 PRESENTATION = choice("passive", "interactive", "fullscreen")
