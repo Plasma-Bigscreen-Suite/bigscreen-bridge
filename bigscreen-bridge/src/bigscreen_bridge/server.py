@@ -515,7 +515,7 @@ class Bridge:
         return json.dumps(envelope(response))
 
     async def glance_request(self, payload):
-        """`org.bigscreen.Bridge.Requests.Glance`: pass a camera request on to Home Assistant."""
+        """`org.bigscreen.Bridge.Requests.Glance`: pass a camera request or a selection on."""
         request_id = ""
         try:
             if len(payload.encode()) > REQUEST_LIMIT:

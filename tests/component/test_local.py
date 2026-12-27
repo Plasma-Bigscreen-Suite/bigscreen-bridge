@@ -17,7 +17,7 @@ from bigscreen_bridge.local import (
 from bigscreen_bridge.sessions import SessionController
 from bigscreen_bridge.status import PATH
 from bigscreen_bridge.stremio import StremioHook
-from component_peers import close, until
+from component_peers import CARDS, close, state_of, until
 from dbus_next import Message, MessageType
 from dbus_next.aio import MessageBus
 from test_release_audio import FakeStremio
@@ -65,8 +65,8 @@ async def local(bridge, bus, private_bus):
     await close(caller)
 
 
-async def start(b, peers, name):
-    peer = await peers(name)
+async def start(b, peers, name, state=None):
+    peer = await peers(name, state)
     hook = b.components.hooks[name]
     await until(lambda: hook.owner is not None)
     await hook.refresh()
@@ -401,6 +401,61 @@ async def test_an_invalid_request_is_not_broadcast(local, peers):
         assert (await glance(call, ["camera.front_door"]))["error"]["code"] == "invalid_request"
         with pytest.raises(TimeoutError):
             await asyncio.wait_for(ws.receive_json(), 0.2)
+
+
+SELECT = {
+    "request_id": "req-8",
+    "command": "select",
+    "arguments": {"overlay_id": "ov-1", "ref": "Ab3_-" + "x" * 17},
+}
+
+
+async def test_select_request_is_broadcast(local, peers):
+    b, http, call = local
+    await start(b, peers, "glance", state_of("glance", **CARDS))
+    async with (
+        http.ws_connect("/ws", headers=AUTH) as first,
+        http.ws_connect("/ws", headers=AUTH) as second,
+    ):
+        await first.receive_json()
+        await second.receive_json()
+        reply = await glance(call, SELECT)
+        frames = [await asyncio.wait_for(ws.receive_json(), 5) for ws in (first, second)]
+    assert reply == {"id": "req-8", "ok": True, "result": {"delivered": True}}
+    for frame in frames:
+        assert set(frame) == {"type", "event", "at", "data"}
+        assert frame["type"] == "event" and frame["event"] == "glance_request"
+        assert frame["data"] == SELECT
+
+
+async def test_select_without_a_client_is_unavailable(local, peers):
+    b, _, call = local
+    await start(b, peers, "glance", state_of("glance", **CARDS))
+    reply = await glance(call, SELECT)
+    assert reply["id"] == "req-8" and reply["error"]["code"] == "unavailable"
+
+
+async def test_a_refused_selection_is_not_broadcast(local, peers):
+    b, http, call = local
+    peer = await start(b, peers, "glance")
+    async with http.ws_connect("/ws", headers=AUTH) as ws:
+        await ws.receive_json()
+        assert (await glance(call, SELECT))["error"]["code"] == "unsupported"  # a Glance without cards
+        peer.state.update(CARDS)
+        await b.components.hooks["glance"].refresh()
+        bad = {**SELECT, "arguments": {**SELECT["arguments"], "ref": "short"}}
+        assert (await glance(call, bad))["error"]["code"] == "invalid_request"
+        with pytest.raises(TimeoutError):
+            await asyncio.wait_for(ws.receive_json(), 0.2)
+
+
+async def test_camera_requests_are_unchanged(local, peers):
+    b, http, call = local
+    await start(b, peers, "glance", state_of("glance", **CARDS))
+    async with http.ws_connect("/ws", headers=AUTH) as ws:
+        await ws.receive_json()
+        assert (await glance(call, CAMERA_REQUEST))["ok"]
+        assert (await asyncio.wait_for(ws.receive_json(), 5))["data"] == CAMERA_REQUEST
 
 
 async def test_interrupt_begin_and_end_over_the_websocket(local):

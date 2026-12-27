@@ -12,7 +12,7 @@ All three sit at `/org/bigscreen/Bridge` beside the KWin receiver and the Status
   org.bigscreen.Bridge.Control
     Execute(s request) -> s            a small allow-list of the WebSocket commands (and updates)
   org.bigscreen.Bridge.Requests
-    Glance(s request) -> s             a camera request for Home Assistant to resolve
+    Glance(s request) -> s             a camera request or a card selection for Home Assistant
 
 Trust model: the session bus belongs to the logged-in user, who can already read the bridge's
 configuration and token, exactly as for the Status interface. `Control` can still do less than

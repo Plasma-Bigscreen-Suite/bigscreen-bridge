@@ -477,12 +477,22 @@ def validate(command, request, state):
 
 
 def validate_request(payload, state):
-    """A camera request made on the television for Home Assistant to resolve, checked."""
+    """A request made on the television for Home Assistant to resolve, checked.
+
+    `show` and `open` ask for a camera; `select` hands back the `ref` of a card's item or action.
+    """
     fields(
         payload,
-        {"request_id": text(1, 128), "command": choice("show", "open"), "arguments": anything},
+        {"request_id": text(1, 128), "command": choice("show", "open", "select"), "arguments": anything},
         {},
     )
+    if payload["command"] == "select":
+        # Glance sends it rather than takes it, so it is one of its features, not its capabilities.
+        features = state.get("features")
+        if not isinstance(features, list) or "card_select" not in features:
+            raise BridgeError("unsupported", "This Glance does not offer selections")
+        fields(payload["arguments"], {"overlay_id": IDENT, "ref": matching(REF)}, {})
+        return payload
     _capable(payload["command"], state)
     VALIDATORS["glance", payload["command"]](payload["arguments"], state, True)
     return payload

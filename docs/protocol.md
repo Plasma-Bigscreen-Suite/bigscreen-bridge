@@ -881,7 +881,7 @@ Three more interfaces sit at `/org/bigscreen/Bridge` on the name `org.bigscreen.
 | | `End(s id, s options)` | `options` `{"resume": false}`: leave its players paused |
 | | `List() → s` | JSON `[{"id", "owner", "reason", "players": [...]}]` |
 | `org.bigscreen.Bridge.Control` | `Execute(s request) → s reply` | allow-listed commands |
-| `org.bigscreen.Bridge.Requests` | `Glance(s request) → s reply` | a camera request for Home Assistant |
+| `org.bigscreen.Bridge.Requests` | `Glance(s request) → s reply` | a camera request or a card selection for Home Assistant |
 
 `Begin` and `Guard` take an `owner` of `glance`, `ambient`, `assist` or `cast` (else the D-Bus
 error `org.bigscreen.Bridge.Error.InvalidOwner`) whose name is on the bus (else
@@ -929,6 +929,13 @@ the `camera` and `cameras` experiences); anything else is `invalid_request`. The
 sends it to every connected client as a `glance_request` event and answers
 `result: {"delivered": true}`, or `unavailable` when no client is connected and
 `unsupported` while Glance is not on the bus. Delivered means sent, not granted.
+
+It also takes a selection made on a card with the remote: `{"request_id", "command": "select",
+"arguments": {"overlay_id", "ref"}}`, where `ref` is that of the chosen item or action (see Cards)
+and nothing else is allowed. It goes out as the same `glance_request` event, with the same answers;
+from a Glance that does not list `card_select` in the `features` of its `get_state` it is
+`unsupported`. The bridge does not check that the card with this `ref` is on screen. Delivered means
+sent, not played.
 
 Both replies use the components' envelope, without `type`: `{"id", "ok": true, "result"}`
 or `{"id", "ok": false, "error": {"code", "message"}}`, with the components' closed list
@@ -1019,7 +1026,10 @@ Data values are ids, types and numbers only, at most 128 characters: never title
 or anything a person said. Events are not sent over MQTT.
 
 `glance_request` (see above) is the one event a client is asked to act on: Home Assistant
-answers it with an ordinary `glance_show` or `glance_open` carrying signed sources.
+answers it with an ordinary `glance_show` or `glance_open` carrying signed sources. Its `data` is
+the request as Glance made it (`request_id`, `command`, `arguments`). With `command` `select` it is a
+selection on a card, and what the `ref` stands for is the client's to know; a client that does not
+know the command ignores it.
 
 ### An overlay's life
 

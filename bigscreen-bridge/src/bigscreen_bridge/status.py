@@ -9,7 +9,7 @@ It has one method and one signal, and neither changes the TV, an app or the brid
 
 `org.bigscreen.Bridge.Pairing.StartPairing()` is separate: it replaces the pairing code
 shown on the TV. The interfaces that change playback or show overlays (interruptions, a
-restricted command path and camera requests) are in `local.py`.
+restricted command path and requests for Home Assistant) are in `local.py`.
 
 The session bus is private to the logged-in user, who can already read the bridge's
 config and token, so this exposes nothing beyond that boundary.

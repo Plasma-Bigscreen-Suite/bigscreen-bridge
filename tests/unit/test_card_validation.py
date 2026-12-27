@@ -315,5 +315,46 @@ def test_television_cannot_request_a_card():
     assert code(validate_request, request, GLANCE) == "invalid_request"
 
 
+def select(**arguments):
+    arguments = {"overlay_id": "ov-1", "ref": REF, **arguments}
+    return {"request_id": "q1", "command": "select", "arguments": arguments}
+
+
+def test_select_needs_a_glance_with_card_select():
+    assert validate_request(select(), GLANCE) == select()
+    # Not a command Glance lists in `capabilities`: it sends this one.
+    assert "select" not in GLANCE["capabilities"]
+    for state in (
+        state_of("glance"),
+        state_of("glance", features=None),
+        state_of("glance", features="card_select"),
+        state_of("glance", features=["cards"]),
+        state_of("glance", capabilities=["select"]),
+    ):
+        assert code(validate_request, select(), state) == "unsupported"
+
+
+@pytest.mark.parametrize(
+    "request_",
+    [
+        select(ref="r" * 21),
+        select(ref="r" * 23),
+        select(ref="r" * 21 + "/"),
+        select(ref=None),
+        select(overlay_id=""),
+        select(overlay_id="o" * 129),
+        select(overlay_id=1),
+        select(label="Alien"),
+        select() | {"overlay_id": "ov-1"},
+        select() | {"arguments": [REF]},
+        select() | {"arguments": {"ref": REF}},
+        select() | {"arguments": {"overlay_id": "ov-1"}},
+        select() | {"request_id": ""},
+    ],
+)
+def test_select_with_a_bad_ref_or_extra_key_is_refused(request_):
+    assert code(validate_request, request_, GLANCE) == "invalid_request"
+
+
 def test_features_list_cards():
     assert "cards" in FEATURES and sorted(FEATURES) == FEATURES
