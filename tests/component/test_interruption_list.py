@@ -3,12 +3,14 @@
 import asyncio
 import contextlib
 import json
+from collections import OrderedDict
 from unittest.mock import AsyncMock
 
 import aiohttp
 import pytest
 from bigscreen_bridge import server
 from bigscreen_bridge import sessions as sessions_module
+from bigscreen_bridge.adapters import BridgeError
 from bigscreen_bridge.sessions import EXPIRY, SessionController
 from component_peers import until
 from test_local import AUTH, local, start  # noqa: F401  (local is a fixture)
@@ -261,4 +263,55 @@ async def test_expired_interruptions_make_room(bridge):
     now = sessions.monotonic()
     sessions.monotonic = lambda: now + EXPIRY + 1
     again = await sessions.begin("glance", "controls", pause=False)
+    assert [row["id"] for row in sessions.listing()] == [again]
+
+
+async def test_home_assistant_leaves_room_for_the_television(local, peers):  # noqa: F811
+    """A client that begins interruptions and never ends them cannot lock the components out."""
+    b, http, call = local
+    await start(b, peers, "glance")
+
+    async def refused(ws, request_id):
+        before = b.sessions.listing()
+        await ws.send_json({"id": request_id, "command": "interrupt_begin"})
+        reply = await frame(ws, lambda data: data.get("id") == request_id)
+        assert reply["error"]["code"] == "busy"
+        published = {"id": request_id, "command": "interrupt_begin", "release_audio": True}
+        reply = await b.handle(json.dumps(published), OrderedDict(), transport="mqtt")
+        assert reply["error"]["code"] == "busy"
+        assert b.sessions.listing() == before
+
+    async with http.ws_connect("/ws", headers=AUTH) as ws:
+        mine = [await ask(ws, id=f"b{n}", command="interrupt_begin") for n in range(16)]
+        await refused(ws, "r1")
+        begun = await call("Interruptions", "Begin", "glance", "camera")
+        assert begun.error_name is None
+        await ask(ws, id="e1", command="interrupt_end", **mine[0])
+        await ask(ws, id="b16", command="interrupt_begin")
+        await refused(ws, "r2")
+    owners = [row["owner"] for row in b.sessions.listing()]
+    assert owners.count("home_assistant") == 16 and owners.count("glance") == 1
+
+
+async def test_the_cap_of_all_owners_holds_beside_home_assistants_own(bridge):
+    b, _ = bridge
+    sessions = await film_behind(b, FakeStremio("idle", audio_open=False))
+    for owner, count in (("home_assistant", 15), ("glance", 49)):
+        for _ in range(count):
+            await sessions.begin(owner, "controls", pause=False)
+    for owner in ("home_assistant", "glance", "assist"):
+        with pytest.raises(BridgeError) as caught:
+            await sessions.begin(owner, "controls", pause=False)
+        assert caught.value.code == "busy"
+    assert len(sessions.listing()) == 64
+
+
+async def test_expired_interruptions_of_home_assistant_make_room(bridge):
+    b, _ = bridge
+    sessions = await film_behind(b, FakeStremio("idle", audio_open=False))
+    for _ in range(16):
+        await sessions.begin("home_assistant", "", pause=False)
+    now = sessions.monotonic()
+    sessions.monotonic = lambda: now + EXPIRY + 1
+    again = await sessions.begin("home_assistant", "", pause=False)
     assert [row["id"] for row in sessions.listing()] == [again]

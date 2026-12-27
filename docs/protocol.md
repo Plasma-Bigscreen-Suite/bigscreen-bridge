@@ -754,9 +754,11 @@ option `resume` (boolean):
   say; after 6 hours it counts too. Only the interruption that ends is asked: `false` given to `Begin`
   does nothing if its `End` says `true`.
 
-At most 64 interruptions run at a time, of all owners together. One more is refused and pauses
-nothing: `busy` over the WebSocket, the D-Bus error `org.bigscreen.Bridge.Error.Busy` for `Begin` and
-`Guard`. Trying again without options does not help; there is room once one has ended or expired.
+At most 64 interruptions run at a time, of all owners together, and at most 16 of them of
+`home_assistant`, so that a client cannot take the room of the television's own components. One more
+is refused and pauses nothing: `busy` over the WebSocket and MQTT, the D-Bus error
+`org.bigscreen.Bridge.Error.Busy` for `Begin` and `Guard`. Trying again without options does not help;
+there is room once one has ended or expired (for `home_assistant`, one of its own).
 
 Interruptions live in memory: a bridge restart forgets them and resumes nothing.
 The updater restarts the bridge only while nothing plays, so a player paused by an
