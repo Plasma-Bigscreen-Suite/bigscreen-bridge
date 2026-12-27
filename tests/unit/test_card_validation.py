@@ -456,6 +456,7 @@ def test_well_formed_images_pass(image):
         "https://i-.example/a.jpg",
         "https://192.168.1.999/a.jpg",
         "https://192.168.1/a.jpg",
+        "https://1.2.3.4./a.jpg",
         "https://" + "l.ab" * 64 + "/a.jpg",
         "https://m\xfcnchen.example/a.jpg",
         "https://i.example/\xfc.jpg",
@@ -471,11 +472,52 @@ def test_well_formed_images_pass(image):
         "https://[fd00::1]x/a.jpg",
         "https://[192.168.1.2]/a.jpg",
         "https://[]/a.jpg",
+        "https://[fe80::1%25eth0]/a.jpg",
+        "https://[fe80::1%251]:8123/a.jpg",
+        "https://[fe80::1%20]/a.jpg",
         "https://i[1].example/a.jpg",
     ],
 )
 def test_malformed_images_are_refused(image):
     assert code(run, item("poster_grid", image=image)) == "invalid_request"
+
+
+def test_image_port_of_any_length_is_judged():
+    def answer(port):
+        return passes(item("poster_grid", image=f"https://i.example:{port}/a.jpg"))
+
+    assert [answer(port) for port in ("080", "0" * 900 + "65535")] == [True, True]
+    # Python's `int` refuses more than 4300 digits with an error of its own.
+    refused = ("100000", "0100000", "0" * 900, "9" * 900, "9" * 5000, "0" * 5000 + "80")
+    assert [answer(port) for port in refused] == [False] * len(refused)
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        card() | {"\ud83d": "x"},
+        card(items=[{"label": "Alien", "\ud83d": "x"}]),
+        card(expires=60, actions=[{"label": "Play", "ref": REF, "\udc00": "x"}]),
+    ],
+    ids=["card", "item", "action"],
+)
+def test_unknown_key_with_half_a_character_gets_a_reply_that_can_be_sent(content):
+    with pytest.raises(BridgeError) as caught:
+        run(content)
+    assert caught.value.code == "invalid_request"
+    assert str(caught.value).encode() == b"Invalid card"
+
+
+def test_image_host_name_length_counts_a_final_dot():
+    name = ".".join(["l" * 63] * 3 + ["l" * 61])
+    assert len(name) == 253
+    hosts = (name, name[1:] + ".", name + ".", name + "l")
+    assert [passes(item("poster_grid", image=f"https://{host}/a.jpg")) for host in hosts] == [
+        True,
+        True,
+        False,
+        False,
+    ]
 
 
 @pytest.mark.parametrize("part", ["/", "?", "#"])

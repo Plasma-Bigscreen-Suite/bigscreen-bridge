@@ -234,6 +234,17 @@ async def test_a_card_never_reaches_a_glance_without_cards(wired):
     assert glance.requests == []
 
 
+async def test_a_card_with_half_a_character_in_a_key_is_answered(wired):
+    _, http, start = wired
+    glance = await start("glance", state_of("glance", **CARDS))
+    async with http.ws_connect("/ws", headers=AUTH) as ws:
+        await ws.receive_json()
+        content = {**CARD, "\ud83d": "x"}
+        reply, _ = await ask(ws, {"id": "c1", "command": "glance_show", "content": content})
+    assert reply["id"] == "c1" and reply["error"] == {"code": "invalid_request", "message": "Invalid card"}
+    assert glance.requests == []
+
+
 async def test_the_largest_card_fits_what_glance_reads(wired):
     """Glance reads at most 16 KiB, which a card at its own limit would exceed if it were escaped."""
     b, http, start = wired

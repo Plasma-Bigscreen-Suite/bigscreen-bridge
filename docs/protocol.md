@@ -704,8 +704,9 @@ numbers. No text, `image` included, has a control character (U+0000-U+001F, U+00
 break) or a lone surrogate. Lengths count characters (Unicode code points), so 120 emoji fit in 120.
 
 An `image` is `http` or `https`, in ASCII without spaces or any of ``" < > \ ^ ` { | }``, and with two hex
-digits after every `%`. Its host is a name or an IP address, its port, if any, 1 to 65535, and there is no
-`@` before the path. Anything else is `invalid_request`. The bridge does not check that Glance trusts the
+digits after every `%`. Its host is a name (at most 253 characters, a final dot included) or an IP address
+(IPv6 in brackets, without a zone), its port, if any, 1 to 65535, and there is no `@` before the path.
+Anything else is `invalid_request`. The bridge does not check that Glance trusts the
 origin; Glance shows a text tile when it does not.
 
 What passes reaches Glance unchanged. A WebSocket message to the bridge is at most 16 KiB as sent, so a

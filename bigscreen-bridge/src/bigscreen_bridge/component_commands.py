@@ -54,7 +54,7 @@ REF = re.compile(r"[A-Za-z0-9_-]{22}")
 # A card's image: the characters a URL may have, then its host (a name or `[IPv6]`) and port. Written
 # out here, as in Glance, because URL libraries differ in what they let pass.
 URL_CHARACTERS = re.compile(r"(?:[!#$&-;=?-\[\]_a-z~]|%[0-9A-Fa-f]{2})+")
-IMAGE = re.compile(r"[Hh][Tt][Tt][Pp][Ss]?://(?:\[([^\]/?#]+)\]|([^\[\]:@/?#]+))(?::([0-9]*))?(?:[/?#].*)?")
+IMAGE = re.compile(r"[Hh][Tt][Tt][Pp][Ss]?://(?:\[([^\]%/?#]+)\]|([^\[\]:@/?#]+))(?::([0-9]*))?(?:[/?#].*)?")
 LABEL = r"(?!-)[A-Za-z0-9_-]{1,63}(?<!-)"
 HOST = re.compile(rf"(?=.{{1,253}}\Z){LABEL}(?:\.{LABEL})*\.?")
 # An origin as Glance reports it: lower-case scheme and host, the port always written out.
