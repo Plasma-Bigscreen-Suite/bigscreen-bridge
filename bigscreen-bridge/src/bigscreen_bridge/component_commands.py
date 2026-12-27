@@ -8,7 +8,6 @@ Bounds are the contract's (section 1 for strings, sections 2 to 4 for each comma
 
 import datetime
 import ipaddress
-import json
 import re
 import sys
 from urllib.parse import urlsplit
@@ -46,7 +45,7 @@ ENTITY = re.compile(r"camera\.[a-z0-9_]{1,255}")
 DATE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
 CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 SOURCE_LIMIT = 8  # camera sources; Home Assistant sends three at most
-CARD_LIMIT = 12000  # bytes of a card as compact UTF-8 JSON; Glance reads at most 16 KiB a request
+CARD_LIMIT = 12000  # bytes of a card as `card_size` counts them; Glance reads at most 16 KiB a request
 CARD_VALUE = 1e308  # the largest magnitude in a chart
 CARD_CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f]")  # Unicode category Cc
 LAYOUT = re.compile(r"[a-z0-9_]{1,64}")
@@ -254,6 +253,31 @@ CARD_ITEMS = {
 CARD_ACTION = {"label": card_text(1, 40), "ref": matching(REF)}
 
 
+def card_size(value):
+    """The bytes of a card as compact UTF-8 JSON, the same in every language.
+
+    A number counts by its value, not by its spelling, which a JSON parser does not keep: the digits
+    of a whole number below 2**53, 24 bytes for any other. Of text only `"` and `\\` count as escaped.
+    A loop, so that no depth of nesting is too much.
+    """
+    size, rest = 0, [value]
+    while rest:
+        part = rest.pop()
+        if isinstance(part, str):
+            size += len(part.encode()) + part.count('"') + part.count("\\") + 2
+        elif isinstance(part, dict):
+            size += 2 + max(0, 2 * len(part) - 1)  # braces, colons and commas
+            rest += [*part.keys(), *part.values()]
+        elif isinstance(part, list):
+            size += 2 + max(0, len(part) - 1)
+            rest += part
+        elif part is None or isinstance(part, bool):
+            size += 5 if part is False else 4
+        else:
+            size += len(str(int(part))) if is_whole(part) and abs(part) < 2**53 else 24
+    return size
+
+
 def card(value, state):
     """A card of schema 1, for a Glance that lists its layout.
 
@@ -266,15 +290,17 @@ def card(value, state):
     if schema != 1:
         raise BridgeError("unsupported", "The bridge cannot check this card schema")
     matching(LAYOUT)(layout)
+    features = state.get("features")
+    if not isinstance(features, list) or "cards" not in features:
+        raise BridgeError("unsupported", "This Glance does not show cards")
     offered, layouts = state.get("card_schema"), state.get("card_layouts")
     if not is_whole(offered) or offered != 1 or not isinstance(layouts, list) or layout not in layouts:
         raise BridgeError("unsupported", "This Glance does not show this card")
     if layout not in CARD_ITEMS:
         raise BridgeError("unsupported", "The bridge cannot check this card layout")
     try:
-        size = len(json.dumps(value, separators=(",", ":"), ensure_ascii=False).encode())
-    except (ValueError, RecursionError) as exc:
-        # Half a surrogate pair, a number too long to write, or lists nested too deeply.
+        size = card_size(value)
+    except UnicodeEncodeError as exc:  # half a surrogate pair
         raise invalid("Invalid card") from exc
     if size > CARD_LIMIT:
         raise invalid(f"A card is at most {CARD_LIMIT} bytes")

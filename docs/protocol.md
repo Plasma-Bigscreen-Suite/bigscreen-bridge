@@ -663,15 +663,16 @@ them (see Events, `glance_request`).
 
 `features` lists `cards` for a bridge whose `glance_show` takes `content.type` `card`: text, rows, a
 list, posters, a chart, a comparison or steps. The bridge sends it only to a Glance whose `get_state`
-has `card_schema` 1 and the card's layout in `card_layouts`. `glance_open` takes no card, and the
+has `cards` in `features`, `card_schema` 1 and the card's layout in `card_layouts`. `glance_open` takes no card, and the
 television cannot request one.
 
 A card is judged in this order, as Glance judges it:
 
 1. `schema`: another whole number than 1 is `unsupported`; missing or anything else is `invalid_request`.
 2. `layout`: a well-formed name (`[a-z0-9_]{1,64}`) that this Glance does not list, or that the bridge
-   does not know, is `unsupported`; missing or anything else is `invalid_request`.
-3. The size: above 12000 bytes (compact JSON, UTF-8) is `invalid_request`.
+   does not know, is `unsupported`, as is any card for a Glance without `cards`; a missing `layout` or
+   anything else is `invalid_request`.
+3. The size, measured as below: above 12000 bytes is `invalid_request`.
 4. The rest: an unknown key anywhere and a value out of the bounds below are `invalid_request`.
 
 | Key | Value |
@@ -703,11 +704,23 @@ stands for. Whole numbers may be written with a fraction of zero (`6.0`); `true`
 numbers. No text, `image` included, has a control character (U+0000-U+001F, U+007F-U+009F; so no line
 break) or a lone surrogate. Lengths count characters (Unicode code points), so 120 emoji fit in 120.
 
-An `image` is `http` or `https`, in ASCII without spaces or any of ``" < > \ ^ ` { | }``, and with two hex
-digits after every `%`. Its host is a name (at most 253 characters, a final dot included) or an IP address
-(IPv6 in brackets, without a zone), its port, if any, 1 to 65535, and there is no `@` before the path.
-Anything else is `invalid_request`. The bridge does not check that Glance trusts the
-origin; Glance shows a text tile when it does not.
+The size is the UTF-8 length of the card as compact JSON: no spaces, other scripts written as themselves,
+only `"` and `\` escaped. A number counts by its value, however the message spells it: a whole number
+below 2^53 in magnitude as its digits (and a `-`; `1.0` is one byte, `-0.0` is `0`), any other number as
+24 bytes. This is a measure only: the card is not rewritten.
+
+An `image` is an `http` or `https` URL in ASCII, without spaces or any of ``" < > \ ^ ` { | }``, with two
+hex digits after every `%`, and without `@` before the path. Its host is one of:
+
+- a name of at most 253 characters, a final dot included. Its labels are 1 to 63 letters, digits, `_` or
+  `-`, without a `-` at either end; one final dot is allowed;
+- an IPv4 address. A host whose last label is digits only is always read as one, so `192.168.1.999` and
+  `1.2.3.4.` are refused;
+- an IPv6 address in brackets, without a zone (`%` in the brackets).
+
+The port, if any, is 1 to 65535; an empty one (`https://host:/x`) counts as none. Any other `image` is
+`invalid_request`. The bridge does not check that Glance trusts the origin; Glance shows a text tile when
+it does not.
 
 What passes reaches Glance unchanged. A WebSocket message to the bridge is at most 16 KiB as sent, so a
 client sends such text as UTF-8 rather than as `\u` escapes, which can triple its size.

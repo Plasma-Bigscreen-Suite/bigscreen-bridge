@@ -4,6 +4,7 @@ import copy
 import json
 
 import pytest
+from bigscreen_bridge import component_commands
 from bigscreen_bridge.adapters import BridgeError
 from bigscreen_bridge.component_commands import CARD_LIMIT, validate, validate_request
 from bigscreen_bridge.components import FEATURES
@@ -309,8 +310,75 @@ def test_card_over_12000_bytes_is_refused():
         content["items"].append({"label": "l" * min(120, left)})
     assert size() == CARD_LIMIT == 12000
     assert run(content)
+    # The spelling of a whole number does not count, in either direction.
+    spelled = {**content, "schema": 1.0}
+    assert run(spelled)["content"] is spelled
     content["title"] += "x"
     assert code(run, content) == "invalid_request"
+    assert code(run, {**content, "schema": 1.0}) == "invalid_request"
+
+
+def test_every_whole_number_of_a_card_at_the_limit_counts_its_digits():
+    numbers = {"schema": 1.0, "page_size": 6.0, "expires": 60.0}
+    content = card(items=[{"label": "l" * 120, "detail": "d" * 160}] * 24, summary="s", **numbers)
+    plain = {**content, "schema": 1, "page_size": 6, "expires": 60}
+    wide = "\U0001f3ac"
+    for index in range(24):
+        left = CARD_LIMIT - len(json.dumps(plain, separators=(",", ":"), ensure_ascii=False).encode())
+        # A wide character in place of a plain one is three bytes more.
+        more = min(160, left // 3)
+        plain["items"][index] = {"label": "l" * 120, "detail": wide * more + "d" * (160 - more)}
+    plain["summary"] += "s" * (left - 3 * more)
+    assert len(json.dumps(plain, separators=(",", ":"), ensure_ascii=False).encode()) == CARD_LIMIT
+    content = {**plain, **numbers}
+    assert run(content)["content"] is content
+    content["summary"] += "s"
+    assert code(run, content) == "invalid_request"
+
+
+@pytest.mark.parametrize(
+    "value,size",
+    [
+        (3, 1),
+        (3.0, 1),
+        (-3.0, 2),
+        (0, 1),
+        (-0.0, 1),
+        (120.0, 3),
+        (2**53 - 1, 16),
+        (1.0 - 2**53, 17),
+        (2**53, 24),
+        (-(2.0**53), 24),
+        (1e22, 24),
+        (10**22, 24),
+        (10**5000, 24),
+        (0.5, 24),
+        (-2.5, 24),
+        (1e-7, 24),
+        (float("nan"), 24),
+        (float("inf"), 24),
+        (True, 4),
+        (False, 5),
+        (None, 4),
+        ("", 2),
+        ("\xfc\U0001f3ac", 8),
+        ('a"b\\c/', 10),
+        ([], 2),
+        ({}, 2),
+        ([1, [2.0], {}], 10),
+        ({"a": 1, "\xfc": [True]}, 19),
+    ],
+    ids=lambda value: None if type(value) is not int or value < 2**64 else "huge",
+)
+def test_card_measure(value, size):
+    assert component_commands.card_size(value) == size
+
+
+def test_card_measure_is_compact_json_for_ordinary_cards():
+    for layout, full in FULL_ITEMS.items():
+        content = card(layout, [{**full, "value": 7}] if layout == "chart" else [full], expires=60)
+        text = json.dumps(content, separators=(",", ":"), ensure_ascii=False)
+        assert component_commands.card_size(content) == len(text.encode())
 
 
 @pytest.mark.parametrize("schema", [2, 0, -1, 2.0, 10**5000], ids=["2", "0", "-1", "2.0", "huge"])
@@ -536,6 +604,9 @@ def test_card_needs_a_glance_that_lists_it():
         {"card_layouts": None},
         {"card_layouts": "list"},
         {"card_layouts": ["text", "chart"]},
+        {"features": ["overlay_events", "card_select"]},
+        {"features": None},
+        {"features": "cards"},
     ):
         assert code(run, card(), state_of("glance", **{**CARDS, **changes})) == "unsupported", changes
     assert run(card("chart"), state_of("glance", **{**CARDS, "card_layouts": ["text", "chart"]}))
