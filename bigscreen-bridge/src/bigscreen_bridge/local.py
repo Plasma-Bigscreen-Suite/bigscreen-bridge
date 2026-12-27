@@ -96,7 +96,7 @@ def parse_options(text, *names):
     """The options of a JSON object that may have the booleans `names`."""
     try:
         options = json.loads(text) if len(text.encode()) <= REQUEST_LIMIT else None
-    except ValueError:
+    except (ValueError, RecursionError):  # also a number of thousands of digits, and deep nesting
         options = None
     if not isinstance(options, dict) or options.keys() - set(names):
         known = " and ".join(names)

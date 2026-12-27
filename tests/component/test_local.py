@@ -171,6 +171,8 @@ async def test_begin_and_end_with_options_over_the_bus(local, peers):
         '{"release_audio": true, "resume": "no"}',
         '{"release_audio": true, "later": true}',
         " " * 16385,
+        '{"resume": ' + "9" * 5000 + "}",
+        '{"resume": ' + "[" * 16000 + "}",
     ],
 )
 async def test_begin_refuses_options_it_does_not_know(local, peers, options):
@@ -316,6 +318,28 @@ async def test_control_answers_with_the_section_one_envelope(local):
         reply = await execute(call, bad)
         assert set(reply) == {"id", "ok", "error"}
         assert reply["id"] == "" and reply["error"]["code"] == "invalid_request"
+
+
+# Within 16 KiB. Python refuses the first two with other errors than JSONDecodeError (3.12 at least).
+UNREADABLE = {
+    "a number of 5000 digits": '{"id": "u1", "x": ' + "9" * 5000 + "}",
+    "nested 16000 deep": '{"id": "u1", "x": ' + "[" * 16000 + "}",
+    "nested 8000 deep and closed": '{"id": "u1", "x": ' + "[" * 8000 + "]" * 8000 + "}",
+}
+
+
+@pytest.mark.parametrize("payload", UNREADABLE.values(), ids=UNREADABLE.keys())
+async def test_json_that_cannot_be_read_is_an_invalid_request(local, peers, caplog, payload):
+    b, http, call = local
+    await start(b, peers, "glance", state_of("glance", **CARDS))
+    assert (await glance(call, payload))["error"]["code"] == "invalid_request"
+    assert (await execute(call, payload))["error"]["code"] in ("invalid_request", "unsupported")
+    async with http.ws_connect("/ws", headers=AUTH) as ws:
+        await ws.receive_json()
+        await ws.send_str(payload)
+        reply = await asyncio.wait_for(ws.receive_json(), 5)
+    assert reply["error"]["code"] in ("invalid_request", "unsupported")
+    assert "Request failed" not in caplog.text  # logged with a traceback: a fault of the bridge
 
 
 @pytest.mark.parametrize(

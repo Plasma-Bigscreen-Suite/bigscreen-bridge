@@ -797,7 +797,7 @@ At most 64 interruptions run at a time, of all owners together, and at most 16 o
 `home_assistant`, so that a client cannot take the room of the television's own components. One more
 is refused and pauses nothing: `busy` over the WebSocket and MQTT, the D-Bus error
 `org.bigscreen.Bridge.Error.Busy` for `Begin` and `Guard`. Trying again without options does not help;
-there is room once one has ended or expired (for `home_assistant`, one of its own).
+there is room once one has ended or expired (when `home_assistant` has 16, one of its own).
 
 Interruptions live in memory: a bridge restart forgets them and resumes nothing.
 The updater restarts the bridge only while nothing plays, so a player paused by an
@@ -925,7 +925,7 @@ like a WebSocket session's (a repeated id returns the first reply).
 
 `Requests.Glance` takes `{"request_id", "command": "show" | "open", "arguments"}` for
 camera content that names an `entity` and has no `sources` (`content.type` `camera`, or
-the `camera` and `cameras` experiences); anything else is `invalid_request`. The bridge
+the `camera` and `cameras` experiences); any other `show` or `open` is `invalid_request`. The bridge
 sends it to every connected client as a `glance_request` event and answers
 `result: {"delivered": true}`, or `unavailable` when no client is connected and
 `unsupported` while Glance is not on the bus. Delivered means sent, not granted.
@@ -936,6 +936,10 @@ and nothing else is allowed. It goes out as the same `glance_request` event, wit
 from a Glance that does not list `card_select` in the `features` of its `get_state` it is
 `unsupported`. The bridge does not check that the card with this `ref` is on screen. Delivered means
 sent, not played.
+
+The bridge does not verify who on the session bus makes the request, it broadcasts a repeated
+`request_id` again, and every paired WebSocket client receives the `ref`. What protects a selection is
+the Home Assistant integration: it redeems a `ref` once, and only for the television it was made for.
 
 Both replies use the components' envelope, without `type`: `{"id", "ok": true, "result"}`
 or `{"id", "ok": false, "error": {"code", "message"}}`, with the components' closed list

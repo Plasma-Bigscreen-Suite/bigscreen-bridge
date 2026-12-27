@@ -522,7 +522,7 @@ class Bridge:
                 raise BridgeError("invalid_request", "The request is larger than 16 KiB")
             try:
                 data = json.loads(payload)
-            except json.JSONDecodeError as exc:
+            except (ValueError, RecursionError) as exc:  # not only JSONDecodeError: see `handle`
                 raise BridgeError("invalid_request", "Expected a JSON object") from exc
             given = data.get("request_id") if isinstance(data, dict) else None
             if isinstance(given, str) and 1 <= len(given) <= 128:
@@ -911,7 +911,11 @@ class Bridge:
         data = None
         entry = None
         try:
-            data = json.loads(payload)
+            try:
+                data = json.loads(payload)
+            except (ValueError, RecursionError) as exc:
+                # Not only JSONDecodeError: a number of thousands of digits, and deep nesting.
+                raise BridgeError("invalid_request", "Expected a JSON object") from exc
             if not isinstance(data, dict):
                 raise BridgeError("invalid_request", "Expected an object")
             request_id = data.get("id")
@@ -930,12 +934,12 @@ class Bridge:
                 raise BridgeError("invalid_request", "Request ID reused with different data")
             result = await self.execute(data)
             response = {"type": "result", "id": request_id, "ok": True, "result": result}
-        except (json.JSONDecodeError, BridgeError) as exc:
+        except BridgeError as exc:
             response = {
                 "type": "result",
                 "id": request_id,
                 "ok": False,
-                "error": {"code": getattr(exc, "code", "invalid_request"), "message": str(exc)},
+                "error": {"code": exc.code, "message": str(exc)},
             }
             if getattr(exc, "origin", None):
                 # The origin Glance refused a camera for, so the client can say which one to trust.
