@@ -484,7 +484,7 @@ async def test_bridge_snapshot_and_diagnostics_carry_sendspin(bridge, tmp_path):
         tmp_path, {"tcp": LISTEN_V4 + PEER_V4}, log=b"Starting Sendspin daemon: secret-name\n"
     )
     b.sendspin = SendspinMonitor(root, proc)
-    b.sessions = SimpleNamespace(players={SENDSPIN["id"]: SENDSPIN}, receipts={})
+    b.sessions = SimpleNamespace(players={SENDSPIN["id"]: SENDSPIN}, receipts={}, listing=list)
     b.audio = SimpleNamespace(state={"streams": [{"role": "sendspin", "stream_active": True}]})
     await b.sendspin.refresh()
     snapshot = b.snapshot()
@@ -565,7 +565,11 @@ async def music_and_video(bridge, registry, tmp_path):
     b, _ = bridge
     b.wm.windows = [{"id": "live", "desktop": "io.github.shreyasajj.StremioTV", "active": True}]
     b.sessions = SimpleNamespace(
-        players={SENDSPIN["id"]: dict(SENDSPIN)}, receipts={}, lock=asyncio.Lock(), mpris=registry
+        players={SENDSPIN["id"]: dict(SENDSPIN)},
+        receipts={},
+        listing=list,
+        lock=asyncio.Lock(),
+        mpris=registry,
     )
     b.auto_pause = MusicAutoPause(tmp_path / "sendspin.json")
     assert await b.check_auto_pause() is False  # first look: nothing started

@@ -2,10 +2,13 @@ import asyncio
 import importlib.util
 import os
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import aiohttp
 import pytest
 from bigscreen_bridge.adapters import APPS
+from bigscreen_bridge.sessions import SessionController
 
 # Load the transport client without importing Home Assistant's integration package.
 spec = importlib.util.spec_from_file_location(
@@ -43,6 +46,23 @@ async def test_client_commands_push_disconnect_and_reconnect(bridge):
         await client.close()
         client.on_disconnect = disconnected.set
         assert (await client.connect())["active_app"] == "vacuumtube"
+        await client.close()
+
+
+async def test_a_client_that_does_not_know_the_interruption_list_works_on(bridge):
+    b, http = bridge
+    b.sessions = SessionController(b, SimpleNamespace(players={}, refresh=AsyncMock(), overflow=False))
+    states = asyncio.Queue()
+    async with aiohttp.ClientSession() as session:
+        client = client_module.BridgeClient(
+            session, str(http.make_url("")), "a" * 48, states.put_nowait, lambda: None
+        )
+        assert (await client.connect())["interruptions"] == []
+        begun = await client.command("interrupt_begin", reason="doorbell")
+        state = await asyncio.wait_for(states.get(), 5)
+        assert [row["id"] for row in state["interruptions"]] == [begun["interruption_id"]]
+        assert await client.command("interrupt_end", **begun) == {}
+        assert (await asyncio.wait_for(states.get(), 5))["interruptions"] == []
         await client.close()
 
 

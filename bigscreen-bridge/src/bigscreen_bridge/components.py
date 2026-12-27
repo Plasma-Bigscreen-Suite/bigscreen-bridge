@@ -24,7 +24,7 @@ STATES = {
     "cast": ("idle", "starting", "degraded", "opening", "ready", "playing", "paused"),
 }
 STATE_LIMIT = 16384  # bytes of JSON
-FEATURES = ["cast", "components", "events", "interruptions", "overlay_lifecycle"]
+FEATURES = ["cast", "components", "events", "interruption_list", "interruptions", "overlay_lifecycle"]
 
 
 class ComponentHook(DBusHook):

@@ -236,6 +236,7 @@ def wire(b, tmp_path, music="playing", error=None):
     b.sessions = SimpleNamespace(
         players={SENDSPIN["id"]: {**SENDSPIN, "state": music}},
         receipts={},
+        listing=list,
         lock=asyncio.Lock(),
         mpris=registry,
     )

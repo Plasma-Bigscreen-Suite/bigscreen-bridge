@@ -335,6 +335,7 @@
     }
   ],
   "paused_by_bridge": [],
+  "interruptions": [],
   "sendspin": {
     "available": true,
     "status": "connected",

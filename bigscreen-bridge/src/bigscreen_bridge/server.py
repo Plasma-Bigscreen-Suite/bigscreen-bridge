@@ -205,6 +205,7 @@ class Bridge:
         self.client_auth = {}  # client -> handshake credential, checked again before every frame
         self.close_reasons = {}  # client -> why the bridge itself dropped it
         self.publishers = []  # extra transports told about every state change
+        self.announced = []  # the interruptions as clients were last told
         self.lock = asyncio.Lock()
         self.launch_tasks = {}
         self.couchside = None
@@ -302,8 +303,10 @@ class Bridge:
         if self.lights and self.lights.state:
             snapshot["lights"] = self.lights.state
         if self.sessions:
+            interruptions = self.sessions.listing()  # first: it drops those that have expired
             snapshot["sessions"] = list(self.sessions.players.values())
             snapshot["paused_by_bridge"] = list(self.sessions.receipts)
+            snapshot["interruptions"] = interruptions
         if self.sendspin and (self.sendspin.state.get("available") or self._couchside_installed()):
             streams = (self.audio.state.get("streams") if self.audio else None) or []
             ours = [row for row in streams if row.get("role") == "sendspin"]
@@ -425,6 +428,7 @@ class Bridge:
 
     async def notify(self):
         self.diagnostics.changed()
+        self.announced = self.sessions.listing() if self.sessions else []
         if self.clients:
             await asyncio.gather(*(self.send(c, self.snapshot()) for c in list(self.clients)))
         for publish in list(self.publishers):
@@ -466,15 +470,17 @@ class Bridge:
             raise BridgeError("unsupported", "Media sessions are unavailable")
         if release_audio:
             result = await self.sessions.begin_release(owner, reason, resume=resume)
-            self.later(self.notify())
-            return result
-        interruption_id = await self.sessions.begin(owner, reason, pause, resume=resume)
-        # The reply must not wait for clients; they hear about the pauses once they are done.
-        self.later(self._notify_after(self.sessions.interruptions[interruption_id]["task"]))
-        return {"interruption_id": interruption_id}
+        else:
+            result = {"interruption_id": await self.sessions.begin(owner, reason, pause, resume=resume)}
+        # The reply must not wait for clients.
+        self.later(self._notify_begun(self.sessions.interruptions.get(result["interruption_id"])))
+        return result
 
-    async def _notify_after(self, task):
-        await asyncio.wait({task})
+    async def _notify_begun(self, record):
+        """Clients hear about the pauses once they are done, and before that if they take long."""
+        if record and not record["task"].done():
+            await self.notify()
+            await asyncio.wait({record["task"]})
         await self.notify()
 
     async def interruption_end(self, interruption_id, resume=None):
@@ -1155,7 +1161,11 @@ async def serve(config_path, diagnostics=None):
                     await bridge.check_app_volumes()
                 except Exception as exc:  # never let volumes stop state updates
                     LOG.warning("Application volumes failed: %s", type(exc).__name__)
-                if previous != significant(bridge.snapshot()):
+                # An interruption also changes between passes: it expires, or a slow read ends.
+                if (
+                    previous != significant(bridge.snapshot())
+                    or bridge.announced != bridge.sessions.listing()
+                ):
                     await bridge.notify()
                 with contextlib.suppress(TimeoutError):
                     await asyncio.wait_for(wake.wait(), FAST_POLL)

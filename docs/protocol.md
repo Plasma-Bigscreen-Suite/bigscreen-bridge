@@ -553,7 +553,7 @@ sections 1 to 6). The snapshot gains two keys:
   owner and its last `get_state` was valid: `protocol` 1, the right `component`, a known
   `state`, a boolean `ready`, `capabilities` a list of strings, and at most 16 KiB of
   JSON. Anything else counts as absent. A component that leaves the bus disappears at once.
-- `features`: `["cast", "components", "events", "interruptions", "overlay_lifecycle"]`.
+- `features`: `["cast", "components", "events", "interruption_list", "interruptions", "overlay_lifecycle"]`.
 
 Both keys are new; a client that does not know them ignores them. Component state
 carries no clock, so a change in it is always pushed.
@@ -753,6 +753,21 @@ WebSocket does not end it, so a network fault never resumes a film.
 
 Players paused for an interruption appear in the snapshot's existing `paused_by_bridge`
 list, like any other pause the bridge made.
+
+The snapshot also lists the interruptions themselves, for a bridge whose `features` have
+`interruption_list`. The key is new; a client that does not know it ignores it:
+
+```json
+"interruptions": [{"id": "…", "owner": "assist", "reason": "assist_speech", "players": ["app:stremio"],
+                   "resume": true, "release_audio": true, "released": {"app:stremio": true}}]
+```
+
+The rows are those of `List` (see "Local command and request interfaces"): `resume` only if it was
+given at the start, `release_audio` and `released` only for one that asked for the sound. The list is
+empty while nothing interrupts. Clients get a new state when an interruption begins, ends or expires,
+and when its players or a `released` value change. One whose pausing outlasts the answer to its
+`Begin` is announced at once, and again when the pausing is done. `reason` is the caller's own text and
+reaches every client, and the MQTT `state` topic where MQTT is on.
 
 ### Asking for the sound
 

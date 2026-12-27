@@ -14,7 +14,7 @@ from bigscreen_bridge.sessions import SessionController
 from component_peers import state_of, until
 from test_sessions import Registry
 
-FEATURES = ["cast", "components", "events", "interruptions", "overlay_lifecycle"]
+FEATURES = ["cast", "components", "events", "interruption_list", "interruptions", "overlay_lifecycle"]
 
 
 async def on_bus(connection):
