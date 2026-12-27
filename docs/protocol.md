@@ -663,9 +663,16 @@ them (see Events, `glance_request`).
 
 `features` lists `cards` for a bridge whose `glance_show` takes `content.type` `card`: text, rows, a
 list, posters, a chart, a comparison or steps. The bridge sends it only to a Glance whose `get_state`
-has `card_schema` 1 and the card's layout in `card_layouts`; any other Glance, and a card whose
-`schema` is not 1, is `unsupported`. `glance_open` takes no card, and the television cannot request
-one.
+has `card_schema` 1 and the card's layout in `card_layouts`. `glance_open` takes no card, and the
+television cannot request one.
+
+A card is judged in this order, as Glance judges it:
+
+1. `schema`: another whole number than 1 is `unsupported`; missing or anything else is `invalid_request`.
+2. `layout`: a well-formed name (`[a-z0-9_]{1,64}`) that this Glance does not list, or that the bridge
+   does not know, is `unsupported`; missing or anything else is `invalid_request`.
+3. The size: above 12000 bytes (compact JSON, UTF-8) is `invalid_request`.
+4. The rest: an unknown key anywhere and a value out of the bounds below are `invalid_request`.
 
 | Key | Value |
 | --- | --- |
@@ -686,16 +693,19 @@ one.
 | `text` | `text` 1 to 600 |
 | `key_value` | `label` 1 to 64, `value` 1 to 120 (text), `unit`? 1 to 16 |
 | `list` | `label` 1 to 120, `detail`? 1 to 160, `ref`? |
-| `poster_grid` | `label` 1 to 120, `detail`? 1 to 80, `image`? an `http(s)` URL of at most 1024, `ref`? |
-| `chart` | `label` 1 to 32, `value` a finite number |
+| `poster_grid` | `label` 1 to 120, `detail`? 1 to 80, `image`? a URL of at most 1024, `ref`? |
+| `chart` | `label` 1 to 32, `value` a number from -1e308 to 1e308 |
 | `comparison` | `label` 1 to 64, `values` one text of 0 to 64 per column |
 | `steps` | `text` 1 to 400, `detail`? 1 to 160 |
 
 A `ref` is 22 characters of `[A-Za-z0-9_-]`, made by the client; the bridge does not know what it
-stands for. Texts have no control characters. An unknown key anywhere, a value out of bounds, and a
-card above 12000 bytes (compact JSON, UTF-8) are `invalid_request`. What passes reaches Glance
-unchanged. A WebSocket message to the bridge is at most 16 KiB as sent, so a client sends such text
-as UTF-8 rather than as `\u` escapes, which can triple its size.
+stands for. Whole numbers may be written with a fraction of zero (`6.0`); `true` and `false` are never
+numbers. No text, `image` included, has a control character (U+0000-U+001F, U+007F-U+009F; so no line
+break) or a lone surrogate. An `image` is `http` or `https` with a valid host and port and without user
+name or password; the bridge does not check that Glance trusts its origin, and Glance shows a text tile
+when it does not. What passes reaches Glance unchanged. A WebSocket message to the bridge is at most
+16 KiB as sent, so a client sends such text as UTF-8 rather than as `\u` escapes,
+which can triple its size.
 
 Voice timers need no bridge command or event of their own. Home Assistant keeps the timers of
 the television's device and tells Assist about them over Assist's own Home Assistant

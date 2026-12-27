@@ -46,7 +46,13 @@ DATE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
 CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 SOURCE_LIMIT = 8  # camera sources; Home Assistant sends three at most
 CARD_LIMIT = 12000  # bytes of a card as compact UTF-8 JSON; Glance reads at most 16 KiB a request
+CARD_VALUE = 1e308  # the largest magnitude in a chart
+CARD_CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f]")  # Unicode category Cc
+LAYOUT = re.compile(r"[a-z0-9_]{1,64}")
 REF = re.compile(r"[A-Za-z0-9_-]{22}")
+# The host of a card's image, unless it is an IPv6 address: what Glance's URL parser takes.
+LABEL = r"(?!-)(?:[A-Za-z0-9_-]|[^\x00-\x7f\s]){1,63}"
+HOST = re.compile(rf"{LABEL}(?:\.{LABEL})*\.?")
 # An origin as Glance reports it: lower-case scheme and host, the port always written out.
 ORIGIN = re.compile(r"https?://(?:[a-z0-9.-]{1,253}|\[[0-9a-f:.]{2,45}\]):[0-9]{1,5}")
 
@@ -68,9 +74,9 @@ def fields(value, required, optional, what="request"):
             check(value[key])
 
 
-def text(low, high):
+def text(low, high, control=CONTROL):
     def check(value):
-        if not isinstance(value, str) or not low <= len(value) <= high or CONTROL.search(value):
+        if not isinstance(value, str) or not low <= len(value) <= high or control.search(value):
             raise invalid("Invalid text")
 
     return check
@@ -191,48 +197,73 @@ def _finite(value):
     number(-sys.float_info.max, sys.float_info.max)(value)
 
 
+def card_text(low, high):
+    return text(low, high, CARD_CONTROL)
+
+
+def is_whole(value):
+    """A number without a fraction: `1` and `1.0` are the same in JSON. A boolean is never a number."""
+    return type(value) is int or (type(value) is float and value.is_integer())
+
+
+def card_whole(low, high):
+    def check(value):
+        if not is_whole(value) or not low <= value <= high:
+            raise invalid("Number out of range")
+
+    return check
+
+
 def _picture(value):
-    text(1, 1024)(value)
+    card_text(1, 1024)(value)
     url(value)
+    # `urlsplit` skips leading spaces and takes nearly anything as a host.
+    host = urlsplit(value).hostname
+    if value[:4].lower() != "http" or not (":" in host or HOST.fullmatch(host)):
+        raise invalid("Invalid URL")
 
 
 # A card's layout -> its items' (required, optional) keys, and the most items it takes.
 CARD_ITEMS = {
-    "text": ({"text": text(1, 600)}, {}, 24),
-    "key_value": ({"label": text(1, 64), "value": text(1, 120)}, {"unit": text(1, 16)}, 24),
-    "list": ({"label": text(1, 120)}, {"detail": text(1, 160), "ref": matching(REF)}, 24),
+    "text": ({"text": card_text(1, 600)}, {}, 24),
+    "key_value": ({"label": card_text(1, 64), "value": card_text(1, 120)}, {"unit": card_text(1, 16)}, 24),
+    "list": ({"label": card_text(1, 120)}, {"detail": card_text(1, 160), "ref": matching(REF)}, 24),
     "poster_grid": (
-        {"label": text(1, 120)},
-        {"detail": text(1, 80), "image": _picture, "ref": matching(REF)},
+        {"label": card_text(1, 120)},
+        {"detail": card_text(1, 80), "image": _picture, "ref": matching(REF)},
         12,
     ),
-    "chart": ({"label": text(1, 32), "value": _finite}, {}, 24),
-    "comparison": ({"label": text(1, 64), "values": listing(text(0, 64), 2, 4)}, {}, 12),
-    "steps": ({"text": text(1, 400)}, {"detail": text(1, 160)}, 24),
+    "chart": ({"label": card_text(1, 32), "value": number(-CARD_VALUE, CARD_VALUE)}, {}, 24),
+    "comparison": ({"label": card_text(1, 64), "values": listing(card_text(0, 64), 2, 4)}, {}, 12),
+    "steps": ({"text": card_text(1, 400)}, {"detail": card_text(1, 160)}, 24),
 }
-CARD_ACTION = {"label": text(1, 40), "ref": matching(REF)}
-
-
-def _is_one(value):
-    return type(value) is int and value == 1  # `True == 1`
+CARD_ACTION = {"label": card_text(1, 40), "ref": matching(REF)}
 
 
 def card(value, state):
-    """A card of schema 1, for a Glance that lists its layout."""
+    """A card of schema 1, for a Glance that lists its layout.
+
+    Glance judges a card in the same order: the schema, the layout, the size, then the rest. A
+    later schema or layout may have keys, bounds and a size that are unknown here.
+    """
+    schema, layout = value.get("schema"), value.get("layout")
+    if not is_whole(schema):
+        raise invalid("The card schema must be a whole number")
+    if schema != 1:
+        raise BridgeError("unsupported", "The bridge cannot check this card schema")
+    matching(LAYOUT)(layout)
+    offered, layouts = state.get("card_schema"), state.get("card_layouts")
+    if not is_whole(offered) or offered != 1 or not isinstance(layouts, list) or layout not in layouts:
+        raise BridgeError("unsupported", "This Glance does not show this card")
+    if layout not in CARD_ITEMS:
+        raise BridgeError("unsupported", "The bridge cannot check this card layout")
     try:
         size = len(json.dumps(value, separators=(",", ":"), ensure_ascii=False).encode())
-    except UnicodeEncodeError as exc:  # half a surrogate pair
-        raise invalid("Invalid text") from exc
+    except (ValueError, RecursionError) as exc:
+        # Half a surrogate pair, a number too long to write, or lists nested too deeply.
+        raise invalid("Invalid card") from exc
     if size > CARD_LIMIT:
         raise invalid(f"A card is at most {CARD_LIMIT} bytes")
-    # First: a later schema may have keys and layouts that are unknown here.
-    if "schema" in value and not _is_one(value["schema"]):
-        raise BridgeError("unsupported", "The bridge cannot check this card schema")
-    layout = value.get("layout")
-    choice(*CARD_ITEMS)(layout)
-    layouts = state.get("card_layouts")
-    if not _is_one(state.get("card_schema")) or not isinstance(layouts, list) or layout not in layouts:
-        raise BridgeError("unsupported", "This Glance does not show this card")
     item_required, item_optional, most = CARD_ITEMS[layout]
     # Any other state than `ready` shows the summary in place of the items.
     ready = value.get("state", "ready") == "ready"
@@ -240,19 +271,19 @@ def card(value, state):
         lambda item: fields(item, item_required, item_optional, "card item"),
         *((1, most) if ready else (0, 0)),
     )
-    required = {"type": anything, "schema": anything, "layout": anything, "title": TITLE}
+    required = {"type": anything, "schema": anything, "layout": anything, "title": card_text(1, 200)}
     optional = {
-        "summary": text(1, 500),
+        "summary": card_text(1, 500),
         "state": choice("ready", "empty", "offline", "error"),
         "items": items,
-        "page_size": number(1, 8, integer=True),
-        "expires": number(5, 3600, integer=True),
+        "page_size": card_whole(1, 8),
+        "expires": card_whole(5, 3600),
         "actions": listing(lambda action: fields(action, CARD_ACTION, {}, "card action"), 0, 4),
     }
     if layout == "comparison":
-        required["columns"] = listing(text(1, 64), 2, 4)
+        required["columns"] = listing(card_text(1, 64), 2, 4)
     if layout == "chart":
-        optional["unit"] = text(1, 16)
+        optional["unit"] = card_text(1, 16)
     needed = "items" if ready else "summary"
     required[needed] = optional.pop(needed)
     fields(value, required, optional, "card")

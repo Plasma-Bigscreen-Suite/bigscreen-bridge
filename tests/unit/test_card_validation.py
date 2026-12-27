@@ -104,6 +104,13 @@ def item(layout, **changes):
     return card(layout, [{**ITEMS[layout], **changes}], expires=60)
 
 
+def nested(depth):
+    value = []
+    for _ in range(depth):
+        value = [value]
+    return value
+
+
 BOUNDS = {
     "no title": card(title=None),
     "title 0": card(title=""),
@@ -113,8 +120,12 @@ BOUNDS = {
     "summary 501": card(summary="s" * 501),
     "no schema": card(schema=None),
     "no layout": card(layout="list") | {"layout": None},
-    "unknown layout": card() | {"layout": "table"},
     "layout not text": card() | {"layout": ["list"]},
+    "layout empty": card() | {"layout": ""},
+    "layout with a capital": card() | {"layout": "List"},
+    "layout with a hyphen": card() | {"layout": "key-value"},
+    "layout with a line end": card() | {"layout": "list\n"},
+    "layout 65": card() | {"layout": "l" * 65},
     "unknown state": card(state="loading"),
     "no items": {key: value for key, value in card().items() if key != "items"},
     "empty items": card(items=[]),
@@ -126,9 +137,15 @@ BOUNDS = {
     "page_size 0": card(page_size=0),
     "page_size 9": card(page_size=9),
     "page_size 1.5": card(page_size=1.5),
+    "page_size 9.0": card(page_size=9.0),
+    "page_size true": card(page_size=True),
+    "page_size text": card(page_size="6"),
     "expires 4": card(expires=4),
     "expires 3601": card(expires=3601),
     "expires 60.5": card(expires=60.5),
+    "expires true": card(expires=True),
+    "expires infinity": card(expires=float("inf")),
+    "expires above any number": card(expires=10**400),
     "5 actions": card(expires=60, actions=[{"label": "Play", "ref": REF}] * 5),
     "action label 0": card(expires=60, actions=[{"label": "", "ref": REF}]),
     "action label 41": card(expires=60, actions=[{"label": "a" * 41, "ref": REF}]),
@@ -159,6 +176,10 @@ BOUNDS = {
     "chart value NaN": item("chart", value=float("nan")),
     "chart value infinity": item("chart", value=float("inf")),
     "chart value below any number": item("chart", value=-(10**400)),
+    "chart value above any number": item("chart", value=10**400),
+    "chart value too long to write": item("chart", value=10**5000),
+    "chart value above the bound": item("chart", value=1.1e308),
+    "chart value below the bound": item("chart", value=-1.1e308),
     "chart unit 17": card("chart", unit="u" * 17),
     "no columns": card("comparison", columns=None),
     "1 column": card("comparison", [{"label": "Year", "values": ["1979"]}], columns=["Alien"]),
@@ -169,6 +190,8 @@ BOUNDS = {
     "row longer than columns": item("comparison", values=["1979", "1986", "1992"]),
     "row value 65": item("comparison", values=["1979", "v" * 65]),
     "half a character": card(title="\ud83d"),
+    "half a character in an item": item("list", label="\udc00"),
+    "nested too deeply": card(items=nested(100000)),
 }
 
 
@@ -290,11 +313,140 @@ def test_card_over_12000_bytes_is_refused():
     assert code(run, content) == "invalid_request"
 
 
-@pytest.mark.parametrize("schema", [2, 0, "1", 1.0, True])
-def test_schema_other_than_one_is_unsupported(schema):
-    # A later schema may also have keys and layouts this bridge does not know.
+@pytest.mark.parametrize("schema", [2, 0, -1, 2.0, 10**5000], ids=["2", "0", "-1", "2.0", "huge"])
+def test_another_whole_schema_is_unsupported(schema):
     assert code(run, card(schema=schema)) == "unsupported"
+    # A later schema may also have keys, layouts and a size this bridge does not know.
     assert code(run, card(schema=schema, mood="calm") | {"layout": "timeline"}) == "unsupported"
+    assert code(run, card(schema=schema) | {"layout": "No layout"}) == "unsupported"
+    assert code(run, card(schema=schema, summary="s" * CARD_LIMIT)) == "unsupported"
+
+
+@pytest.mark.parametrize("schema", ["1", "", True, False, 1.5, float("nan"), float("inf"), None, [], [1], {}])
+def test_schema_that_is_not_a_whole_number_is_invalid(schema):
+    content = card() | {"schema": schema}
+    assert code(run, content) == "invalid_request"
+    assert code(run, content | {"layout": "timeline"}) == "invalid_request"
+    assert code(run, content, state_of("glance")) == "invalid_request"
+
+
+def test_missing_schema_is_judged_before_the_layout():
+    assert code(run, card(schema=None) | {"layout": "timeline"}) == "invalid_request"
+
+
+@pytest.mark.parametrize("layout", ["table", "t", "9_", "l" * 64])
+def test_unknown_layout_is_unsupported(layout):
+    assert code(run, card() | {"layout": layout}) == "unsupported"
+    # The rest of such a card, its size included, cannot be judged.
+    assert code(run, card(mood="calm", summary="s" * CARD_LIMIT) | {"layout": layout}) == "unsupported"
+    # Even from a Glance that has it: the bridge could not check the card.
+    newer = state_of("glance", **{**CARDS, "card_layouts": [*CARDS["card_layouts"], layout]})
+    assert code(run, card() | {"layout": layout}, newer) == "unsupported"
+
+
+def test_missing_layout_is_invalid():
+    content = card()
+    del content["layout"]
+    assert code(run, content) == "invalid_request"
+
+
+def test_whole_numbers_may_be_written_with_a_fraction_of_zero():
+    content = card(schema=1.0, page_size=6.0, expires=60.0)
+    assert run(content)["content"] is content
+    assert run(card(), state_of("glance", **{**CARDS, "card_schema": 1.0}))
+
+
+@pytest.mark.parametrize("value", [1e308, -1e308, 10**308, 0, -0.0, 5e-324])
+def test_chart_values_up_to_the_bound_pass(value):
+    assert run(item("chart", value=value))
+
+
+CARD_TEXTS = {
+    "title": lambda text: card(title=text),
+    "summary": lambda text: card(summary=text),
+    "unit": lambda text: card("chart", unit=text),
+    "column": lambda text: card("comparison", columns=["Alien", text]),
+    "action label": lambda text: card(expires=60, actions=[{"label": text, "ref": REF}]),
+    "text": lambda text: item("text", text=text),
+    "key_value label": lambda text: item("key_value", label=text),
+    "key_value value": lambda text: item("key_value", value=text),
+    "key_value unit": lambda text: item("key_value", unit=text),
+    "list label": lambda text: item("list", label=text),
+    "list detail": lambda text: item("list", detail=text),
+    "poster label": lambda text: item("poster_grid", label=text),
+    "poster detail": lambda text: item("poster_grid", detail=text),
+    "poster image": lambda text: item("poster_grid", image="https://i.example/" + text),
+    "chart label": lambda text: item("chart", label=text),
+    "comparison label": lambda text: item("comparison", label=text),
+    "comparison value": lambda text: item("comparison", values=["1979", text]),
+    "steps text": lambda text: item("steps", text=text),
+    "steps detail": lambda text: item("steps", detail=text),
+}
+
+
+@pytest.mark.parametrize("make", CARD_TEXTS.values(), ids=CARD_TEXTS.keys())
+def test_no_control_character_in_any_card_text(make):
+    for character in map(chr, [*range(0x20), *range(0x7F, 0xA0), 0xD800, 0xDFFF]):
+        assert not passes(make(f"a{character}b")), hex(ord(character))
+    for character in "~\xa0\xad\u2028\U0001f3ac":
+        assert passes(make(f"a{character}b")), hex(ord(character))
+
+
+@pytest.mark.parametrize(
+    "image",
+    [
+        "HTTPS://I.example/a.jpg",
+        "http://tv/a.jpg",
+        "https://i_1.example./a.jpg",
+        "https://192.168.1.2:8123/a.jpg?token=x@y#z",
+        "https://i.example:0/a.jpg",
+        "https://i.example:65535/a.jpg",
+        "https://i.example:/a.jpg",
+        "https://[fd00::1]:8123/a.jpg",
+        "https://m\xfcnchen.example/a.jpg",
+        "https://\U0001f3ac.example/a.jpg",
+        "https://" + "l" * 63 + ".example/a.jpg",
+    ],
+)
+def test_well_formed_images_pass(image):
+    # Whether the origin is trusted is Glance's to say; an untrusted one leaves a text tile.
+    assert run(item("poster_grid", image=image))
+
+
+@pytest.mark.parametrize(
+    "image",
+    [
+        "",
+        7,
+        "i.example/a.jpg",
+        " https://i.example/a.jpg",
+        "ftp://i.example/a.jpg",
+        "https:i.example/a.jpg",
+        "https:///a.jpg",
+        "https://:8123/a.jpg",
+        "https://i.example:65536/a.jpg",
+        "https://i.example:-1/a.jpg",
+        "https://i.example:port/a.jpg",
+        "https://i.example:80:80/a.jpg",
+        "https://user@i.example/a.jpg",
+        "https://user:pass@i.example/a.jpg",
+        "https://i example/a.jpg",
+        "https://i\xa0example/a.jpg",
+        "https://i..example/a.jpg",
+        "https://.example/a.jpg",
+        "https://./a.jpg",
+        "https://-i.example/a.jpg",
+        "https://i<b>.example/a.jpg",
+        "https://i.example\\b/a.jpg",
+        "https://i%41.example/a.jpg",
+        "https://" + "l" * 64 + ".example/a.jpg",
+        "https://[fd00::1/a.jpg",
+        "https://[fd00::g]/a.jpg",
+        "https://[fd00::1]x/a.jpg",
+    ],
+)
+def test_malformed_images_are_refused(image):
+    assert code(run, item("poster_grid", image=image)) == "invalid_request"
 
 
 def test_card_needs_a_glance_that_lists_it():
