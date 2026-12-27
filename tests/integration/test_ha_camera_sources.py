@@ -219,19 +219,20 @@ def options_flow(options):
 async def test_options_flow_stores_and_validates_the_url():
     assert isinstance(ConfigFlow.async_get_options_flow(SimpleNamespace()), OptionsFlow)
     flow = options_flow({"television_url": "http://old.example:8123", "television_cameras": ["camera.a"]})
-    form = await flow.async_step_init()
-    assert form["step_id"] == "init" and form["errors"] == {}
+    # A newer integration has a menu first, with these options behind `television`.
+    name = "television" if hasattr(flow, "async_step_television") else "init"
+    step = getattr(flow, f"async_step_{name}")
+    form = await step()
+    assert form["step_id"] == name and form["errors"] == {}
     defaults = {str(key): key for key in form["data_schema"].schema}
     assert defaults["television_url"].description == {"suggested_value": "http://old.example:8123"}
     assert defaults["television_cameras"].default() == ["camera.a"]
     for bad in ("http://ha.example:8123/lovelace", "http://user:pw@ha.example", "ftp://ha.example"):
-        result = await flow.async_step_init({"television_url": bad})
+        result = await step({"television_url": bad})
         assert result["errors"] == {"television_url": "invalid_url"}
-    done = await flow.async_step_init(
-        {"television_url": " http://ha.example:8123/ ", "television_cameras": ["camera.b"]}
-    )
+    done = await step({"television_url": " http://ha.example:8123/ ", "television_cameras": ["camera.b"]})
     assert done["data"] == {"television_url": "http://ha.example:8123", "television_cameras": ["camera.b"]}
-    assert (await flow.async_step_init({}))["data"] == {"television_cameras": []}
+    assert (await step({}))["data"] == {"television_cameras": []}
 
 
 async def test_diagnostics_redact_the_new_options(coordinator):
