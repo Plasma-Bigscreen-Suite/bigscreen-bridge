@@ -94,12 +94,18 @@ async def test_user_play_during_takeover_is_left_alone(tv, bridge, through):
     reply = await take(b, "glance", "glance_fullscreen")
     if through == "bridge":
         await command(bridge[1], "play")
+        assert b.sessions.listing()[0]["players"] == []  # taken back at once, not when `End` looks
     else:  # with the remote, in the application itself
         film.playback, film.open_device = "playing", True
     sent = list(film.sent)
     await b.interruption_end(reply["interruption_id"])
     assert film.sent == sent == ([RELEASE, PLAY] if through == "bridge" else [RELEASE])
     assert film.playback == "playing" and film.open_device
+    assert b.sessions.receipts == {} and b.sessions.listing() == []
+    if through == "bridge":
+        film.playback = "paused"  # later, by the viewer in the application
+        await b.sessions.observe()
+        assert film.sent == sent
 
 
 async def test_user_pause_during_turn_stays_paused(tv, bridge):
@@ -153,8 +159,12 @@ async def test_end_unknown_id_after_restart_is_a_noop(tv):
     before = (await take(await tv(film), "assist", "assist_speech"))["interruption_id"]
     b = await tv(film)  # a new controller remembers nothing
     assert b.sessions.listing() == []
+    film.playback, film.open_device = "playing", True  # the viewer went on watching
     after = (await take(b, "glance", "glance_fullscreen"))["interruption_id"]
+    sent = list(film.sent)
+    assert sent == [RELEASE, RELEASE]
     await b.interruption_end(before)
+    assert film.sent == sent and film.playback == "paused"
     assert [row["id"] for row in b.sessions.listing()] == [after]
     await b.interruption_end(after)
-    assert film.sent == [RELEASE] and film.playback == "paused"
+    assert film.sent == [*sent, PLAY] and film.playback == "playing"
