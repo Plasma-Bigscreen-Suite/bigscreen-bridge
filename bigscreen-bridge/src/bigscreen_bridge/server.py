@@ -821,7 +821,10 @@ class Bridge:
                 return await self.interruption_begin("home_assistant", request.get("reason", ""), **options)
             if not isinstance(request.get("interruption_id"), str):
                 raise BridgeError("invalid_request", "An interruption id is required")
-            await self.interruption_end(request["interruption_id"], **options)
+            record = self.sessions and self.sessions.interruptions.get(request["interruption_id"])
+            if not record or record["owner"] == "home_assistant":
+                await self.interruption_end(request["interruption_id"], **options)
+            # Clients can read every id, but one of a component is as unknown here as a made-up one.
             return {}
         if command in UPDATE_COMMANDS:
             return await self.update_command(request)

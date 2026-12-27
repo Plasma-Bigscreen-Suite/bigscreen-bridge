@@ -156,7 +156,7 @@ AUTH = {"Authorization": "Bearer " + "a" * 48}
 RESULTS = [
     {"video_id": VIDEO, "title": "Second thoughts", "channel": "A Channel"},
     {"video_id": "-_abcdefghi", "title": "", "channel": "Ünïcode ✓"},
-    {"video_id": "zzzzzzzzzzz", "title": "t" * 200, "channel": "c" * 200},
+    {"video_id": "zzzzzzzzzzz", "title": "\U0001f431" + "t" * 199, "channel": "c" * 200},
 ]
 SEARCH = {"id": "s1", "command": "search_results", "app": "vacuumtube"}
 
@@ -267,6 +267,8 @@ def row(**changes):
         {"results": RESULTS},
         {"query": 7, "results": RESULTS},
         {"query": "q" * 201, "results": RESULTS},
+        {"query": "two\nlines", "results": RESULTS},
+        {"query": "half \ud83d", "results": RESULTS},
         {"query": "cats"},
         {"query": "cats", "results": {"0": RESULTS[0]}},
         {"query": "cats", "results": [RESULTS[0]] * 13},
@@ -283,6 +285,8 @@ def row(**changes):
         row(channel="c" * 201),
         row(channel="bell\x07"),
         row(channel="c1\x85"),
+        row(title="half \ud800"),
+        row(channel="\udfff half"),
         row(title="x" * 70000),  # longer than the bridge reads
     ],
 )
@@ -301,10 +305,41 @@ async def test_twelve_results_are_the_most_and_unknown_keys_stay_out(searched):
     assert result == {"app": "vacuumtube", "query": "q" * 200, "results": [RESULTS[0]] * 12}
 
 
-async def test_a_refusal_of_the_app_is_passed_on(searched):
-    b, _, peer = searched
-    peer.error = {"code": "not_ready", "message": "The results are still loading"}
-    with pytest.raises(BridgeError, match="still loading") as refused:
+@pytest.mark.parametrize(
+    "code,expected,message",
+    [
+        ("unsupported", "unsupported", "No selectable results are on screen"),
+        ("not_ready", "not_ready", "VacuumTube is not ready"),
+        ("busy", "invalid_response", "Invalid VacuumTube search results"),
+        ("internal", "invalid_response", "Invalid VacuumTube search results"),
+        ("made\nup", "invalid_response", "Invalid VacuumTube search results"),
+        (7, "invalid_response", "Invalid VacuumTube search results"),
+        (["unsupported"], "invalid_response", "Invalid VacuumTube search results"),
+    ],
+)
+async def test_a_refusal_of_the_app_reaches_the_client_in_the_bridges_words(
+    searched, code, expected, message
+):
+    _, http, peer = searched
+    peer.error = {"code": code, "message": "text of the app", "origin": "https://example.org"}
+    async with http.ws_connect("/ws", headers=AUTH) as ws:
+        await ws.receive_json()
+        await ws.send_json(SEARCH)
+        reply = await asyncio.wait_for(ws.receive_json(), 5)
+    assert reply["error"] == {"code": expected, "message": message}
+
+
+async def test_a_bridge_side_failure_keeps_its_own_error(searched):
+    b, _, _ = searched
+    real = b.vacuumtube.transport
+
+    async def transport(payload):
+        if json.loads(payload)["command"] == "list_results":
+            raise BridgeError("not_ready", "VacuumTube control endpoint is unavailable")
+        return await real(payload)
+
+    b.vacuumtube.transport = transport
+    with pytest.raises(BridgeError, match="endpoint is unavailable") as refused:
         await b.execute(SEARCH)
     assert refused.value.code == "not_ready"
 

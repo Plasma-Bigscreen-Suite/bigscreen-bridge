@@ -36,6 +36,7 @@ BEGIN_DEADLINE = 1.0  # seconds `begin` waits for its pauses before it answers a
 RELEASE_DEADLINE = 3.0  # seconds a caller that asks for the sound waits for it, pauses included
 RELEASE_POLL = 0.1  # seconds between reads of the applications that still have to close the device
 REASON_LIMIT = 128
+LIVE_LIMIT = 64  # interruptions at a time, of all owners together
 CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 
 
@@ -247,6 +248,9 @@ class SessionController:
             raise BridgeError("invalid_request", "Unknown interruption owner")
         if not isinstance(reason, str) or len(reason) > REASON_LIMIT:
             raise BridgeError("invalid_request", "The reason must be text of at most 128 characters")
+        self._expire()
+        if len(self.interruptions) >= LIVE_LIMIT:
+            raise BridgeError("busy", "Too many interruptions are already running")
         interruption_id = str(uuid.uuid4())
         record = {
             "owner": owner,

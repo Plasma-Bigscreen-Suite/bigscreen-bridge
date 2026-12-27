@@ -382,9 +382,10 @@ it. Any other app is `unsupported`, and so is a VacuumTube whose state does not 
 `apps` repeats that capability (it is not a player command), but may be some seconds behind: the
 command reads the app itself, so just ask. Its hook command is `list_results`, without arguments,
 answering `{"query", "results"}`. The bridge passes on only the keys above and refuses with
-`invalid_response` an answer with a `query` over 200 characters, more than 12 results, a video ID
-that is not 11 URL-safe characters, or a title or channel that is over 200 characters or has a
-control character. An error of the app itself is passed on.
+`invalid_response` an answer with more than 12 results, a video ID that is not 11 URL-safe
+characters, or a `query`, title or channel that is over 200 characters or has a control character
+(U+0000-U+001F, U+007F-U+009F) or a lone surrogate. Of the app's own errors only `unsupported` and
+`not_ready` keep their code, with the bridge's message; any other becomes `invalid_response`.
 
 Media includes real video ID, title, fixed-host thumbnail, state, position,
 duration and UTC observation time. Navigation `view` includes semantic kind and,
@@ -753,6 +754,10 @@ option `resume` (boolean):
   say; after 6 hours it counts too. Only the interruption that ends is asked: `false` given to `Begin`
   does nothing if its `End` says `true`.
 
+At most 64 interruptions run at a time, of all owners together. One more is refused and pauses
+nothing: `busy` over the WebSocket, the D-Bus error `org.bigscreen.Bridge.Error.Busy` for `Begin` and
+`Guard`. Trying again without options does not help; there is room once one has ended or expired.
+
 Interruptions live in memory: a bridge restart forgets them and resumes nothing.
 The updater restarts the bridge only while nothing plays, so a player paused by an
 interruption at that moment stays paused.
@@ -765,7 +770,8 @@ WebSocket commands, for Home Assistant (the owner is always `home_assistant`):
 - `{"id", "command": "interrupt_begin", "reason"?, "release_audio": true, "resume"?}` →
   `{"interruption_id", "players": [...]}` (below).
 - `{"id", "command": "interrupt_end", "interruption_id", "resume"?}` → `{}`. An unknown id does
-  nothing. `id` stays the request's own id.
+  nothing, and so does the id of an interruption that `home_assistant` does not own: a client can
+  read those in the snapshot but not end them. `id` stays the request's own id.
 
 A Home Assistant interruption ends only by `interrupt_end` or after 6 hours; a dropped
 WebSocket does not end it, so a network fault never resumes a film.

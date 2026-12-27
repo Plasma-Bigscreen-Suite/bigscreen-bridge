@@ -16,7 +16,7 @@ VIDEO_ID = re.compile(r"[A-Za-z0-9_-]{11}")
 PLAYLIST_ID = re.compile(r"[A-Za-z0-9_-]{10,128}")
 KINDS = ("video", "playlist", "search")
 RESULTS_LIMIT = 12
-CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f]")
+UNSAFE = re.compile(r"[\x00-\x1f\x7f-\x9f\ud800-\udfff]")  # control characters and lone surrogates
 
 
 def validate_content(kind, value):
@@ -36,9 +36,9 @@ def validate_content(kind, value):
     return kind, value
 
 
-def _text(value, controls=False):
+def _text(value):
     """A string of the app's that is safe to pass on."""
-    if not isinstance(value, str) or len(value) > 200 or (not controls and CONTROL.search(value)):
+    if not isinstance(value, str) or len(value) > 200 or UNSAFE.search(value):
         raise ValueError("Invalid text")
     return value
 
@@ -118,9 +118,15 @@ class VacuumTubeHook(SocketHook):
             rows = result["results"]
             if not isinstance(rows, list) or len(rows) > RESULTS_LIMIT:
                 raise ValueError("Invalid results")
-            return {
-                "query": _text(result["query"], controls=True),
-                "results": [_result(row) for row in rows],
-            }
+            return {"query": _text(result["query"]), "results": [_result(row) for row in rows]}
         except (KeyError, TypeError, ValueError) as exc:
+            raise BridgeError("invalid_response", "Invalid VacuumTube search results") from exc
+        except BridgeError as exc:
+            if not getattr(exc, "from_app", False):
+                raise
+            # The app's own code and text stay here; a client gets one of these three.
+            if exc.code == "unsupported":  # the search closed since the read above
+                raise BridgeError("unsupported", "No selectable results are on screen") from exc
+            if exc.code == "not_ready":
+                raise BridgeError("not_ready", "VacuumTube is not ready") from exc
             raise BridgeError("invalid_response", "Invalid VacuumTube search results") from exc

@@ -33,6 +33,7 @@ CONTROL = "org.bigscreen.Bridge.Control"
 REQUESTS = "org.bigscreen.Bridge.Requests"
 UNKNOWN_OWNER = "org.bigscreen.Bridge.Error.UnknownOwner"
 INVALID_OWNER = "org.bigscreen.Bridge.Error.InvalidOwner"
+BUSY = "org.bigscreen.Bridge.Error.Busy"
 COMPONENTS = ("glance", "ambient", "assist", "cast")
 CONTROL_COMMANDS = frozenset(
     (
@@ -120,7 +121,8 @@ class InterruptionsInterface(ServiceInterface):
         try:
             return await self.begin(owner, reason, pause, **options)
         except BridgeError as exc:
-            raise DBusError(ErrorType.INVALID_ARGS, str(exc)) from exc
+            # Not InvalidArgs: a caller would take that for an option this bridge does not know.
+            raise DBusError(BUSY if exc.code == "busy" else ErrorType.INVALID_ARGS, str(exc)) from exc
 
     # D-Bus has no optional arguments, so `Begin` and `End` exist twice and the signature of the call
     # chooses. Introspection lists members by their Python names: the plain forms sort last, which is
