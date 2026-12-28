@@ -525,6 +525,22 @@ async def test_a_pause_announced_while_another_player_is_slow_to_answer_is_kept(
     await close(slow)
 
 
+async def test_an_mpris_player_that_was_slow_once_is_read_again_before_the_bridges_pause(tube):
+    _, film, registry = tube
+    read, delays = registry._read, [0.6]
+
+    async def slow_once(name):
+        if delays:
+            await asyncio.sleep(delays.pop())
+        return await read(name)
+
+    registry._read = slow_once
+    (key,) = registry.players
+    assert (await registry.control(key, "pause"))["changed"]
+    state, asked, sent = registry.found
+    assert film.calls == ["pause"] and state == "playing" and sent - asked < 0.5
+
+
 # --- a bridge that is really stopped -------------------------------------------------------------
 
 
