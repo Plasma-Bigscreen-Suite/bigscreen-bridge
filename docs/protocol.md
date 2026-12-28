@@ -802,6 +802,31 @@ it began. A hold is *settled* once the player is paused with the same content, w
 the bridge paused it or the application paused itself (Stremio TV pauses when it loses
 focus); settling records the ordinary receipt.
 
+A film the viewer pauses around the beginning stays paused. The bridge takes a pause for the player's
+hold only when it has reason to:
+
+- it sent the pause itself, to a player that was still playing when read right before; or
+- the player paused after `Begin` or `Guard` was answered, and the bridge knows that it played until
+  then: it read it as playing after the call came in, or the MPRIS player announced the pause after
+  the answer. Callers show a surface that takes the keyboard only after the answer, so an application
+  cannot lose the focus to it earlier.
+
+Any other pause counts as the viewer's: the player is not held, and nothing starts it (an open audio
+device is still closed for `release_audio`). So one that was paused before the call, though the bridge
+last knew it as playing, or while the call was unanswered, stays paused. While a slow command keeps the
+bridge from pausing, it reads the held applications ten times a second until it answers.
+
+What the bridge cannot tell apart:
+
+- The bridge hangs or is too slow, and the caller stops waiting and shows its surface without an
+  answer. An application that then pauses itself looks like one the viewer paused, and stays paused.
+  The same goes for an application that could not be read between the call and an early answer.
+- After the answer, a viewer's pause that reaches the application directly looks like a pause of its
+  own and is undone at `End`, for a `Guard`, or for a `Begin` whose pausing is still waiting. An
+  explicit command through the bridge is never undone.
+- A viewer's pause between the last read and the answer or the bridge's own pause: about a tenth of a
+  second while the bridge is busy, else only the time between two messages.
+
 Ending an interruption resumes a player only if its receipt still exists, its content
 is unchanged, it is still paused, and no other interruption holds it. A player the user
 resumed, stopped, changed or commanded meanwhile is left alone, and its receipt is
@@ -903,7 +928,7 @@ Three more interfaces sit at `/org/bigscreen/Bridge` on the name `org.bigscreen.
 | Interface | Member | |
 | --- | --- | --- |
 | `org.bigscreen.Bridge.Interruptions` | `Begin(s owner, s reason) → s id` | pause what plays |
-| | `Guard(s owner, s reason) → s id` | pause nothing; resume what paused itself meanwhile |
+| | `Guard(s owner, s reason) → s id` | pause nothing; resume what paused itself after the answer |
 | | `Begin(s owner, s reason, s options) → s result` | `options` `{"release_audio": true}`: also free the audio device; `{"resume": false}`: leave its players paused however it ends |
 | | `End(s id)` | end it, resuming per the rules above |
 | | `End(s id, s options)` | `options` `{"resume": false}`: leave its players paused |
@@ -918,7 +943,8 @@ error `org.bigscreen.Bridge.Error.InvalidOwner`) whose name is on the bus (else
 is busy; `End` waits for the pausing to finish first. When the owner's name leaves the
 bus, its interruptions end as if the plain `End` was called, so a component that crashes never
 leaves the TV paused, unless it gave `Begin` `{"resume": false}`. A component calls `Begin` before
-it shows a surface that takes the keyboard and `End` after it has given the keyboard back.
+it shows a surface that takes the keyboard, waits for the answer, and calls `End` after it has given
+the keyboard back. An application that pauses itself before the answer is not resumed.
 
 D-Bus has no optional arguments, so the forms with options are the same members with one more
 string argument, a JSON object (at most 16 KiB; any other key or type is
