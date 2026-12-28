@@ -51,7 +51,7 @@ def install(coordinator, *others):
 def television(device_id):
     return SimpleNamespace(
         data={"device_id": device_id},
-        entry=SimpleNamespace(options={}, title=device_id),
+        entry=SimpleNamespace(entry_id=f"entry-{device_id}", options={}, title=device_id),
         client=SimpleNamespace(command=AsyncMock(return_value={})),
         sent_cameras=set(),
     )

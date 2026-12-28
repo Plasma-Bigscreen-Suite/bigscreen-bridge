@@ -26,6 +26,7 @@ async def coordinator(bridge, tmp_path, monkeypatch):
         )
         entry = SimpleNamespace(
             data={"url": str(http.make_url("")), "token": "a" * 48},
+            entry_id="test-entry",
             unique_id="test-device",
             async_on_unload=Mock(),
             options={},
