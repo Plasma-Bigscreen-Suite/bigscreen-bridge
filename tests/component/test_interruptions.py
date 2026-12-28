@@ -855,3 +855,36 @@ async def test_what_an_mpris_player_announces_around_the_bridges_pause(announced
     sessions.mpris.control = around
     await sessions.end(await sessions.begin("glance", "camera"))
     assert [command for _, command in sessions.mpris.calls] == (["pause", "play"] if plays else ["pause"])
+
+
+@pytest.mark.parametrize(
+    "found,told,plays",
+    [("playing", False, True), ("playing", True, False), ("paused", False, False)],
+)
+async def test_an_unconfirmed_pause_is_the_bridges_only_if_nobody_else_paused(found, told, plays, caplog):
+    """The player shows the pause only after the bridge has stopped waiting for it."""
+    sessions, _ = await setup("idle", {"mpris::1": mpris_player()})
+    control = sessions.mpris.control
+
+    async def unconfirmed(key, command):
+        if command == "play":
+            return await control(key, command)
+        sessions.mpris.calls.append((key, command))
+        sessions.mpris.found = (found, *[asyncio.get_running_loop().time()] * 2)
+        if told:  # the viewer pauses it through the bridge at this moment
+            sessions.told[key] = asyncio.get_running_loop().time() + 0.05
+            await asyncio.sleep(0.01)
+        raise BridgeError("state_not_confirmed", "no")
+
+    sessions.mpris.control = unconfirmed
+    sessions.mpris.look = lambda key: asyncio.sleep(0, "unknown")
+    caplog.set_level(logging.INFO, "bigscreen_bridge.sessions")
+    interruption = await sessions.begin("glance", "camera")
+    await asyncio.sleep(0.1)
+    sessions.interruptions[interruption]["played"].clear()  # only the bridge's own pause may count
+    sessions.mpris.players["mpris::1"]["state"] = "paused"
+    await sessions.end(interruption)
+    assert [command for _, command in sessions.mpris.calls] == (["pause", "play"] if plays else ["pause"])
+    reason = "it was paused through the bridge" if told else "it was paused already"
+    expected = [] if plays else [f"another player stays paused after glance: {reason}"]
+    assert [text for text in caplog.messages if "stays paused" in text] == expected
