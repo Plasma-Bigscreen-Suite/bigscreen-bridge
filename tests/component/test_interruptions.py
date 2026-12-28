@@ -711,6 +711,7 @@ async def test_a_film_that_was_buffering_when_the_second_one_began_is_taken_over
     first = await sessions.begin("glance", "controls", pause=False)
     await seen_playing(sessions, first)
     youtube.state["media"]["state"] = "buffering"
+    await sessions.observe()
     reads = 0
 
     async def refresh():
@@ -744,10 +745,13 @@ async def test_a_pause_without_evidence_that_the_film_played_is_not_the_bridges(
 @pytest.mark.parametrize("pause", [True, False])
 async def test_a_global_pause_of_a_film_that_a_launch_has_just_started_is_the_viewers(command, pause):
     """The bridge did not know the film when the command came, and `Begin` was in the queue before it."""
-    sessions, youtube = await setup("idle")
+    sessions, youtube = await setup()
+    youtube.state["ready"] = False
+    await sessions.observe()
+    assert sessions.players == {}
     async with sessions.bridge.lock:  # the launch
         interruption = await sessions.begin("glance", "camera", pause=pause, deadline=0.05)
-        youtube.state["media"]["state"] = "playing"
+        youtube.state["ready"] = True
         pausing = asyncio.create_task(sessions.execute(command))
         await asyncio.sleep(0.02)
     await pausing
