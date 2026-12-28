@@ -1,8 +1,9 @@
 """A film the viewer pauses around `Begin` or `Guard` stays paused; one that pauses itself goes on.
 
-The film is a program of its own on a private bus: Stremio TV's control interface, or a plain MPRIS
-player. Most tests have the bridge in this process, where it hangs by not reading its socket. In the
-last ones it is a process of its own (bridge_process.py) that is really stopped.
+The film is a program of its own on a private bus: Stremio TV's control interface, a plain MPRIS
+player, or VacuumTube, whose control socket trails its MPRIS player. Most tests have the bridge in this
+process, where it hangs by not reading its socket. In the last ones it is a process of its own
+(bridge_process.py) that is really stopped.
 """
 
 import asyncio
@@ -11,13 +12,16 @@ import json
 import os
 import signal as signals
 import sys
+import tempfile
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from bigscreen_bridge.mpris import PATH as MPRIS_PATH
 from bigscreen_bridge.mpris import PLAYER, ROOT, MprisRegistry
 from bigscreen_bridge.sessions import SessionController
 from bigscreen_bridge.stremio import BUS_NAME, OBJECT_PATH, StremioHook
+from bigscreen_bridge.vacuumtube import VacuumTubeHook
 from component_peers import close, until
 from dbus_next import Message, MessageType, Variant
 from dbus_next.aio import MessageBus
@@ -29,9 +33,16 @@ TAKE = '{"release_audio": true, "resume": true}'
 
 
 class Film:
-    """What both kinds share: the viewer may pause right after a given read of the bridge."""
+    """What both kinds share: the viewer may pause right after a given read of the bridge, or while
+    the bridge's own pause is on its way."""
 
     pause_after = None
+    pause_first = False
+
+    def reached(self, command):
+        if self.pause_first and command == "pause":
+            self.pause_first = False
+            self.change("paused")
 
     def read(self):
         if self.pause_after is not None:
@@ -54,6 +65,7 @@ class HookFilm(Film, ServiceInterface):
     def Execute(self, request: "s") -> "s":  # noqa: F821
         data = json.loads(request)
         if data["command"] != "get_state":
+            self.reached(data["command"])
             self.calls.append(data["command"])
             self.audio_open = data["command"] == "play" or not data.get("release_audio")
             self.change({"play": "playing", "pause": "paused"}[data["command"]])
@@ -81,12 +93,13 @@ class HookFilm(Film, ServiceInterface):
 
 
 class MprisRoot(ServiceInterface):
-    def __init__(self):
+    def __init__(self, identity="Film"):
         super().__init__(ROOT)
+        self.identity = identity
 
     @dbus_property(access=PropertyAccess.READ)
     def Identity(self) -> "s":  # noqa: F821
-        return "Film"
+        return self.identity
 
 
 class MprisFilm(Film, ServiceInterface):
@@ -121,6 +134,7 @@ class MprisFilm(Film, ServiceInterface):
 
     @method()
     def Pause(self):
+        self.reached("pause")
         self.calls.append("pause")
         self.change("paused")
 
@@ -227,7 +241,7 @@ CALLS = {"Begin": ("Begin",), "Guard": ("Guard",), "Begin+release": ("Begin", TA
 STAYS = "stays paused"
 # Why a film is played at the end although the viewer pressed pause.
 CONTRACT = "after the answer it looks like a film that lost the focus, which has to go on"
-ROUND_TRIP = "between the bridge's last read and its pause, one round trip"
+ROUND_TRIP = "the bridge's own pause is on its way already"
 NOTHING = "the film was paused already, so the application has nothing to tell"
 BEGINS, ALL = ("Begin", "Begin+release"), tuple(CALLS)
 MOMENTS = [
@@ -242,7 +256,7 @@ MOMENTS = [
     ("while it waits for a launch, after the answer", "bridge", ALL, STAYS),
     ("after its first read", "application", ALL, STAYS),
     ("after its last read", "application", ("Guard",), STAYS),
-    ("after its last read", "application", BEGINS, ROUND_TRIP),
+    ("while its pause is on its way", "application", BEGINS, ROUND_TRIP),
     ("after its pause", "application", BEGINS, NOTHING),
     ("after its pause", "bridge", BEGINS, STAYS),
     ("after its pause, played first", "application", BEGINS, STAYS),
@@ -313,12 +327,13 @@ async def test_the_moment_of_the_viewers_pause(watching, private_bus, when, thro
     else:
         if when.endswith("read"):
             film.pause_after = 1 if "first" in when else 2
+        film.pause_first = when.endswith("on its way")
         taking = begin()
     reply = await taking
     if when.startswith("while it reads"):
         assert loop.time() - started < deadline + 0.15
         quick()
-    if when.startswith("while"):
+    if when.startswith(("while it reads", "while it waits")):
         await pausing
     if when.startswith(("after its pause", "after the answer")):
         await asyncio.sleep(0.05)
@@ -333,6 +348,181 @@ async def test_the_moment_of_the_viewers_pause(watching, private_bus, when, thro
     assert ("play" in film.calls) == (at_end != STAYS), film.calls
     assert film.playback == ("paused" if at_end == STAYS else "playing")
     assert b.sessions.receipts == {} or through == "bridge"  # `pause_all` keeps its own
+
+
+# --- an application whose control socket trails what it does ---------------------------------------
+
+
+class TubeFilm(MprisFilm):
+    """VacuumTube: its page publishes the state once a second and after a command, and `get_state`
+    answers with what was published last. Here it is published when the test says so."""
+
+    bus_name = ROOT + ".chromium.instance1"
+    published = "playing"
+
+    def publish(self):
+        self.published = self.playback
+
+    async def answer(self, reader, writer):
+        data = json.loads(await reader.readline())
+        if data["command"] != "get_state":
+            self.calls.append(data["command"])
+            self.change({"play": "playing", "pause": "paused"}[data["command"]])
+            self.publish()
+        result = {
+            "protocol": 1,
+            "ready": True,
+            "content_types": ["video"],
+            "capabilities": ["play", "pause"],
+            "media": {"state": self.published, "content_id": "v1"},
+        }
+        writer.write(json.dumps({"id": data["id"], "ok": True, "result": result}).encode() + b"\n")
+        await writer.drain()
+        writer.close()
+
+
+@pytest.fixture
+async def tube(bus, private_bus):
+    """VacuumTube as the bridge has seen it, playing: `(sessions, film, signals)`."""
+    connection = await MessageBus(bus_address=private_bus).connect()
+    film = TubeFilm()
+    connection.export(MPRIS_PATH, MprisRoot("VacuumTube"))
+    connection.export(MPRIS_PATH, film)
+    await connection.request_name(film.bus_name)
+    with tempfile.TemporaryDirectory(dir="/tmp") as directory:  # a socket path has to be short
+        path = Path(directory) / "tube.sock"
+        server = await asyncio.start_unix_server(film.answer, path)
+        path.chmod(0o600)
+        hook = VacuumTubeHook(True, path)
+        bridge = SimpleNamespace(lock=asyncio.Lock(), vacuumtube=hook, snapshot=lambda: {})
+        registry = MprisRegistry(bus)
+        sessions = SessionController(bridge, registry)
+        registry.changed = sessions.transition
+        registry.follow("vacuumtube", hook)
+        hook.on_change = functools.partial(sessions.noticed, hook)
+        await registry.initialize()
+        await sessions.observe()
+        assert {key: player["state"] for key, player in sessions.players.items()} == {TUBE: "playing"}
+        yield sessions, film, registry
+        await until(lambda: not sessions._tasks)
+        server.close()
+        await server.wait_closed()
+    await close(connection)
+
+
+TUBE = "app:vacuumtube"
+
+
+async def beginning(sessions, how):
+    if how == "release":
+        return (await sessions.begin_release("glance", "camera"))["interruption_id"]
+    return await sessions.begin("glance", "camera", pause=how == "begin")
+
+
+@pytest.mark.parametrize("how", ["begin", "guard", "release"])
+@pytest.mark.parametrize("hangs", [False, True])
+async def test_a_pause_that_only_the_mpris_player_shows_is_the_viewers(tube, bus, how, hangs):
+    """The control socket still says playing when the bridge asks, before and after the answer."""
+    sessions, film, _ = tube
+    loop = asyncio.get_running_loop()
+    if hangs:
+        loop.remove_reader(bus._fd)
+    film.change("paused")
+    await asyncio.sleep(0.05)
+    if hangs:
+        loop.add_reader(bus._fd, bus._message_reader)
+    interruption = await beginning(sessions, how)
+    await asyncio.sleep(0.05)
+    film.publish()
+    await sessions.observe()
+    await sessions.end(interruption)
+    assert "play" not in film.calls and film.playback == "paused"
+
+
+@pytest.mark.parametrize("how", ["begin", "release"])
+async def test_a_pause_announced_during_the_read_right_before_the_bridges_own_is_the_viewers(tube, how):
+    sessions, film, registry = tube
+    hook = sessions.bridge.vacuumtube
+    refresh, reads = hook.refresh, 0
+
+    async def paused_meanwhile():
+        nonlocal reads
+        await refresh()
+        reads += 1
+        if reads == 2:
+            film.change("paused")
+            await until(lambda: [player["state"] for player in registry.players.values()] == ["paused"])
+
+    hook.refresh = paused_meanwhile
+    interruption = await beginning(sessions, how)
+    await sessions.end(interruption)
+    assert reads > 2 and film.calls == ["pause"]
+
+
+@pytest.mark.parametrize("hangs", [False, True])
+@pytest.mark.parametrize("again", [False, True])
+async def test_a_film_played_and_paused_between_two_publications_is_the_viewers(tube, bus, hangs, again):
+    """After the bridge's pause; the control socket says paused all the time. `again`: for a second one."""
+    sessions, film, _ = tube
+    loop = asyncio.get_running_loop()
+    interruptions = [await sessions.begin("glance", "camera")]
+    if again:
+        interruptions.append(await sessions.begin("assist", "speech"))
+    await asyncio.sleep(0.05)
+    if hangs:
+        loop.remove_reader(bus._fd)
+    film.change("playing")
+    film.change("paused")
+    await asyncio.sleep(0.05)
+    if hangs:
+        loop.add_reader(bus._fd, bus._message_reader)
+        await asyncio.sleep(0.05)
+    for interruption in interruptions:
+        await sessions.end(interruption)
+    assert film.calls == ["pause"] and film.playback == "paused"
+
+
+@pytest.mark.parametrize("how", ["begin", "guard", "release"])
+async def test_an_application_with_trailing_state_goes_on_after_a_pause_that_is_not_the_viewers(tube, how):
+    sessions, film, _ = tube
+    for _ in range(2):  # the second time everything known about the first one is out of date
+        film.calls.clear()
+        interruption = await beginning(sessions, how)
+        assert TUBE in sessions.interruptions[interruption]["players"]
+        await asyncio.sleep(0.05)
+        if how == "guard":
+            film.change("paused")  # it lost the focus
+            await asyncio.sleep(0.05)
+            film.publish()
+        await sessions.end(interruption)
+        assert film.calls[-1:] == ["play"] and film.calls.count("play") == 1
+        await asyncio.sleep(0.05)
+
+
+@pytest.mark.parametrize("how", ["begin", "guard"])
+async def test_without_an_mpris_player_the_trailing_state_is_all_there_is(tube, bus, how):
+    """The limit that docs/protocol.md states: a pause it does not show yet is undone at the end."""
+    sessions, film, registry = tube
+    registry.players.clear()
+    registry.refresh = lambda: asyncio.sleep(0)
+    film.change("paused")
+    interruption = await beginning(sessions, how)
+    await asyncio.sleep(0.05)
+    film.publish()
+    await sessions.end(interruption)
+    assert film.calls[-1:] == ["play"]
+
+
+async def test_a_pause_announced_while_another_player_is_slow_to_answer_is_kept(tube, private_bus):
+    """All players are read together; the answer of this one is old by the time the slow one is there."""
+    _, film, registry = tube
+    slow, _ = await slow_player(private_bus, 0.3)
+    reading = asyncio.create_task(registry.refresh())
+    await asyncio.sleep(0.15)
+    film.change("paused")
+    await reading
+    assert [player["state"] for player in registry.players.values()] == ["paused"]
+    await close(slow)
 
 
 # --- a bridge that is really stopped -------------------------------------------------------------

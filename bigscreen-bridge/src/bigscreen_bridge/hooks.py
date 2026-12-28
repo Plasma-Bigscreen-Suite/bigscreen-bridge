@@ -23,6 +23,7 @@ from .component_commands import refused_origin
 from .diagnostics import NULL
 
 BROWSE_PATH = re.compile(r"[a-z_]{1,32}")
+READ_LIMIT = 0.5  # seconds a reading may be old when the pause that rests on it is sent
 
 
 def reported_audio(state):
@@ -59,7 +60,7 @@ class Hook:
         self.pushed = False  # the app has announced a change itself
         self.dirty = True  # a refresh is owed
         self.on_change = lambda: None
-        self.found = None  # (playback state, seconds since it was asked) as the last command was sent
+        self.found = None  # (playback state, when it was asked, when the last command was sent after it)
         self.recorder = NULL
 
     @property
@@ -204,11 +205,14 @@ class Hook:
         loop = asyncio.get_running_loop()
         asked = loop.time()
         await self.refresh()
+        if command == "pause" and loop.time() - asked > READ_LIMIT:
+            asked = loop.time()  # one slow answer; whose pause it is rests on a recent one
+            await self.refresh()
         if not self.is_ready():
             raise BridgeError("not_ready", f"{self.label} player is unavailable")
         if command not in self.state.get("capabilities", []):
             raise BridgeError("unsupported", f"{self.label} does not support this player command")
-        self.found = (self.state.get("media", {}).get("state"), loop.time() - asked)
+        self.found = (self.state.get("media", {}).get("state"), asked, loop.time())
         result = await self.request(command, request_id, **kwargs)
         await self.refresh()
         return result

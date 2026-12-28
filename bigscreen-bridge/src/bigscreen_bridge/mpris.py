@@ -8,6 +8,7 @@ from dbus_next import MessageType
 
 from .adapters import BridgeError
 from .audio import identify_app
+from .hooks import READ_LIMIT
 from .runtime_io import call, properties, unwrap
 
 PATH = "/org/mpris/MediaPlayer2"
@@ -69,7 +70,8 @@ class MprisRegistry:
         self.dirty = True  # a full re-read is owed
         self.on_change = lambda: None
         self.followers = {}  # app id -> hook whose changes this player announces
-        self.found = None  # (state, seconds since it was asked) as the last command was sent
+        self.found = None  # (state, when it was asked, when the last command was sent after it)
+        self.paused = set()  # players that announced a pause since the last full read began
         self.settling = {}  # app id -> timer for the follow-up read
 
     def follow(self, app, hook):
@@ -136,6 +138,7 @@ class MprisRegistry:
                 if record:
                     previous = record["state"]
                     record["state"] = STATES.get(changed["PlaybackStatus"], "unknown")
+                    (self.paused.add if record["state"] == "paused" else self.paused.discard)(key)
                     self.changed(key, previous, record["state"])
         if (
             message.sender == "org.freedesktop.DBus"
@@ -221,6 +224,7 @@ class MprisRegistry:
 
     async def refresh(self):
         self.dirty = False
+        self.paused = set()
         try:
             names = (
                 await call(
@@ -240,6 +244,9 @@ class MprisRegistry:
         for key, previous in self.players.items():
             if key not in players:
                 self.changed(key, previous["state"], "unavailable")
+        # A slow player holds up the others' answers; a pause announced meanwhile is newer.
+        for key in self.paused & players.keys():
+            players[key]["state"] = "paused"
         self.players = players
         self.owners = {record["owner"]: key for key, record in players.items()}
         present = {record["app"] for record in players.values()}
@@ -286,6 +293,9 @@ class MprisRegistry:
         loop = asyncio.get_running_loop()
         asked = loop.time()
         fresh = await self._read(record["bus_name"])
+        if command == "pause" and loop.time() - asked > READ_LIMIT:
+            asked = loop.time()  # as for the hooks
+            fresh = await self._read(record["bus_name"])
         if not fresh or fresh["id"] != key:
             raise BridgeError("not_ready", "The underlying MPRIS player changed")
         desired = {"pause": "paused", "play": "playing", "stop": "idle"}.get(command)
@@ -295,7 +305,7 @@ class MprisRegistry:
             return {"changed": False, "state": desired, "completion_confirmed": True}
         if command not in fresh["capabilities"]:
             raise BridgeError("unsupported", "MPRIS player does not support this command")
-        self.found = (fresh["state"], loop.time() - asked)
+        self.found = (fresh["state"], asked, loop.time())
         await call(
             self.bus,
             fresh["bus_name"],

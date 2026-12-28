@@ -1,10 +1,13 @@
 """Media interruptions on top of the pause receipts, with the stand-ins of test_sessions."""
 
 import asyncio
+import functools
+import json
 import logging
 
 import pytest
 from bigscreen_bridge.adapters import BridgeError
+from bigscreen_bridge.hooks import Hook as RealHook
 from bigscreen_bridge.sessions import EXPIRY
 from component_peers import until
 from test_sessions import Hook, controller
@@ -443,7 +446,7 @@ async def test_a_film_that_could_not_be_read_after_the_answer_stays_paused(answe
         gate.set()
     async with sessions.bridge.lock:
         interruption = await sessions.begin("glance", "camera", deadline=0.1)
-        await reached.wait()
+        await asyncio.wait_for(reached.wait(), 5)
         await asyncio.sleep(0.02)
         youtube.state["ready"] = True
         paused(youtube)
@@ -476,6 +479,7 @@ async def test_a_pause_the_application_confirms_late_is_the_bridges_own(monkeypa
     monkeypatch.setattr("bigscreen_bridge.sessions.asyncio.sleep", lambda _: real_sleep(0))
 
     async def control(request_id, command):
+        youtube.found = ("playing", *[asyncio.get_running_loop().time()] * 2)
         youtube.calls.append(command)
 
     async def refresh():
@@ -541,7 +545,7 @@ async def test_a_read_that_ends_during_the_bridges_own_pause_does_not_disown_it(
     async with sessions.bridge.lock:
         begin = asyncio.create_task(sessions.begin("glance", "camera", deadline=0.1))
         youtube.refresh, youtube.control = refresh, pause
-        await begun_early.wait()
+        await asyncio.wait_for(begun_early.wait(), 5)
     interruption = await begin
     assert list(held(sessions, interruption)) == [KEY]
     await sessions.end(interruption)
@@ -699,3 +703,151 @@ async def test_a_film_the_viewer_plays_under_an_interruption_is_theirs():
     assert youtube.calls == ["pause", "play"] and held(sessions, first) == {}
     await sessions.end(first)
     assert youtube.calls == ["pause", "play"]
+
+
+async def test_a_film_that_was_buffering_when_the_second_one_began_is_taken_over():
+    """It pauses itself between the reads of the second one, which had no hold on it until then."""
+    sessions, youtube = await setup()
+    first = await sessions.begin("glance", "controls", pause=False)
+    await seen_playing(sessions, first)
+    youtube.state["media"]["state"] = "buffering"
+    reads = 0
+
+    async def refresh():
+        nonlocal reads
+        reads += 1
+        if reads == 2:
+            paused(youtube)
+
+    youtube.refresh = refresh
+    second = await sessions.begin("assist", "speech")
+    await sessions.end(first)
+    assert youtube.calls == []
+    await sessions.end(second)
+    assert youtube.calls == ["play"]
+
+
+async def test_a_pause_without_evidence_that_the_film_played_is_not_the_bridges():
+    sessions, youtube = await setup()
+    control = youtube.control
+
+    async def silent(request_id, command):
+        await control(request_id, command)
+        youtube.found = None
+
+    youtube.control = silent
+    await sessions.end(await sessions.begin("glance", "camera"))
+    assert youtube.calls == ["pause"]
+
+
+@pytest.mark.parametrize("command", ["pause_all", "pause_active"])
+@pytest.mark.parametrize("pause", [True, False])
+async def test_a_global_pause_of_a_film_that_a_launch_has_just_started_is_the_viewers(command, pause):
+    """The bridge did not know the film when the command came, and `Begin` was in the queue before it."""
+    sessions, youtube = await setup("idle")
+    async with sessions.bridge.lock:  # the launch
+        interruption = await sessions.begin("glance", "camera", pause=pause, deadline=0.05)
+        youtube.state["media"]["state"] = "playing"
+        pausing = asyncio.create_task(sessions.execute(command))
+        await asyncio.sleep(0.02)
+    await pausing
+    assert held(sessions, interruption) == {}
+    await sessions.end(interruption)
+    assert youtube.calls == ["pause"]
+
+
+async def test_a_global_pause_that_was_confirmed_says_nothing_about_the_next_one_of_an_mpris_player():
+    sessions, _ = await setup("idle", {"mpris::1": mpris_player()})
+    await sessions.execute("pause_all")
+    sessions.mpris.players["mpris::1"]["state"] = "playing"  # by the viewer, at once
+    await sessions.end(await sessions.begin("glance", "camera"))
+    assert [command for _, command in sessions.mpris.calls] == ["pause", "pause", "play"]
+
+
+class SlowApp(RealHook):
+    """An application that takes `delays` for its next answers, and none after them."""
+
+    app = label = "vacuumtube"
+
+    def __init__(self):
+        super().__init__(True)
+        self.playback, self.audio, self.delays, self.calls = "playing", True, [], []
+
+    async def transport(self, payload):
+        request = json.loads(payload)
+        if self.delays:
+            await asyncio.sleep(self.delays.pop(0))
+        if request["command"] != "get_state":
+            self.calls.append(request["command"])
+            self.playback = {"play": "playing", "pause": "paused"}[request["command"]]
+            self.audio = not request.get("release_audio")
+        media = {"state": self.playback, "content_id": "one", "audio_open": self.audio}
+        capabilities = ["play", "pause", "release_audio"]
+        result = {"protocol": 1, "ready": True, "content_types": [], "capabilities": capabilities}
+        return json.dumps({"id": request["id"], "ok": True, "result": {**result, "media": media}})
+
+
+async def slow_app(*delays):
+    app = SlowApp()
+    sessions = controller({"vacuumtube": app})
+    app.on_change = functools.partial(sessions.noticed, app)
+    await sessions.observe()
+    app.delays = list(delays)
+    return sessions, app
+
+
+@pytest.mark.parametrize(
+    "delays,plays",
+    [
+        ([0.2] * 20, True),
+        ([0, 0.6], True),  # one slow answer right before the pause: it is read once more
+        ([0, 0.6, 0.6], False),  # then the bridge no longer knows that it played until its pause
+    ],
+)
+@pytest.mark.parametrize("release", [False, True])
+async def test_an_application_that_answers_slowly(delays, plays, release):
+    sessions, app = await slow_app(*delays)
+    if release:
+        interruption = (await sessions.begin_release("glance", "camera"))["interruption_id"]
+    else:
+        interruption = await sessions.begin("glance", "camera", deadline=3)
+    await sessions.end(interruption)
+    assert app.calls == (["pause", "play"] if plays else ["pause"])
+
+
+@pytest.mark.parametrize("release,plays", [(False, True), (True, False)])
+async def test_an_application_whose_every_answer_takes_too_long(release, plays):
+    """`Begin` answers before the pausing is done and sees it play after that; `release_audio` waits."""
+    sessions, app = await slow_app(*[0.6] * 12)
+    if release:
+        interruption = (await sessions.begin_release("glance", "camera"))["interruption_id"]
+    else:
+        interruption = await sessions.begin("glance", "camera")
+    await sessions.end(interruption)
+    assert app.calls == (["pause", "play"] if plays else ["pause"])
+
+
+@pytest.mark.parametrize(
+    "announced,plays", [((), True), (("paused",), False), (("playing", "paused"), False)]
+)
+async def test_what_an_mpris_player_announces_around_the_bridges_pause(announced, plays):
+    """A pause between the last answer and the bridge's own, or a play right after it, is the viewer's."""
+    sessions, _ = await setup("idle", {"mpris::1": mpris_player()})
+    control = sessions.mpris.control
+
+    async def around(key, command):
+        if command == "play" or announced != ("paused",):
+            result = await control(key, command)
+            sent = True
+        else:
+            sent = False
+        await asyncio.sleep(0.01)
+        if command == "pause":
+            for state in announced:
+                sessions.transition(key, "", state)
+        await asyncio.sleep(0.01)
+        return result if sent else await control(key, command)
+
+    sessions.mpris.control = around
+    await sessions.end(await sessions.begin("glance", "camera"))
+    assert [command for _, command in sessions.mpris.calls] == (["pause", "play"] if plays else ["pause"])
