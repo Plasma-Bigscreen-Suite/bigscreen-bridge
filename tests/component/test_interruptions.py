@@ -361,3 +361,176 @@ async def test_the_listing_shows_what_begin_said():
     for resume in (False, True, None):
         await sessions.begin("cast", "mirror", resume=resume)
     assert [row.get("resume", "absent") for row in sessions.listing()] == [False, True, "absent"]
+
+
+# --- whose pause it was ------------------------------------------------------------------------
+
+
+def paused(youtube):
+    youtube.state["media"]["state"] = "paused"
+
+
+@pytest.mark.parametrize("pause", [True, False])
+async def test_a_film_paused_after_the_last_read_and_before_begin_stays_paused(pause):
+    sessions, youtube = await setup()
+    paused(youtube)  # by the viewer; the bridge still has it as playing
+    interruption = await sessions.begin("glance", "camera", pause=pause)
+    assert held(sessions, interruption) == {} and sessions.receipts == {}
+    await sessions.end(interruption)
+    assert youtube.calls == []
+
+
+@pytest.mark.parametrize("pause", [True, False])
+async def test_a_film_paused_while_begin_waits_for_the_bridge_stays_paused(pause):
+    sessions, youtube = await setup()
+    async with sessions.bridge.lock:
+        begin = asyncio.create_task(sessions.begin("glance", "camera", pause=pause))
+        await asyncio.sleep(0.05)
+        paused(youtube)
+    interruption = await begin
+    assert held(sessions, interruption) == {}
+    await sessions.end(interruption)
+    assert youtube.calls == []
+
+
+@pytest.mark.parametrize("before_begin", [True, False])
+async def test_a_film_paused_before_an_answer_the_pausing_outlasts_stays_paused(before_begin):
+    sessions, youtube = await setup()
+    async with sessions.bridge.lock:
+        if before_begin:
+            paused(youtube)
+        begin = asyncio.create_task(sessions.begin("glance", "camera", deadline=0.6))
+        await asyncio.sleep(0.25)
+        paused(youtube)
+        interruption = await begin
+        assert held(sessions, interruption) == {}  # known before the bridge is free
+    await sessions.end(interruption)
+    assert youtube.calls == []
+
+
+async def test_a_film_that_pauses_itself_after_an_early_answer_is_resumed():
+    sessions, youtube = await setup()
+    async with sessions.bridge.lock:
+        interruption = await sessions.begin("glance", "camera", deadline=0.3)
+        paused(youtube)  # the surface has the focus; the bridge has paused nothing yet
+    await sessions.end(interruption)
+    assert youtube.calls == ["play"]
+
+
+@pytest.mark.parametrize("answers", ["never", "too late"])
+async def test_a_film_that_could_not_be_read_before_the_answer_stays_paused(answers):
+    """Whether it paused before or after the answer is unknown, so nothing starts it."""
+    sessions, youtube = await setup()
+    reached, gate = asyncio.Event(), asyncio.Event()
+
+    async def slow():
+        reached.set()
+        await gate.wait()
+
+    youtube.refresh = slow
+    if answers == "never":
+        youtube.state["ready"] = False
+        gate.set()
+    async with sessions.bridge.lock:
+        interruption = await sessions.begin("glance", "camera", deadline=0.3)
+        assert reached.is_set()
+        youtube.state["ready"] = True
+        paused(youtube)
+        gate.set()
+        await asyncio.sleep(0.05)
+    await sessions.end(interruption)
+    assert youtube.calls == [] and sessions.receipts == {}
+
+
+async def test_a_film_paused_while_another_one_is_being_paused_stays_paused():
+    stremio = Hook()
+    sessions, youtube = await setup(stremio=stremio)
+    pause = stremio.control
+
+    async def control(request_id, command):
+        await pause(request_id, command)
+        if command == "pause":
+            paused(youtube)  # by the viewer, after both were read as playing
+
+    stremio.control = control
+    interruption = await sessions.begin("glance", "camera")
+    assert list(held(sessions, interruption)) == ["app:stremio"]
+    await sessions.end(interruption)
+    assert stremio.calls == ["pause", "play"] and youtube.calls == []
+
+
+async def test_a_pause_the_application_confirms_late_is_the_bridges_own(monkeypatch):
+    sessions, youtube = await setup()
+    real_sleep = asyncio.sleep
+    monkeypatch.setattr("bigscreen_bridge.sessions.asyncio.sleep", lambda _: real_sleep(0))
+
+    async def control(request_id, command):
+        youtube.calls.append(command)
+
+    async def refresh():
+        if youtube.calls:  # the read after the pausing
+            paused(youtube)
+
+    youtube.control, sessions.mpris.refresh = control, refresh
+    interruption = await sessions.begin("glance", "camera")
+    assert held(sessions, interruption)[KEY]["settled"] is True
+    await sessions.end(interruption)
+    assert youtube.calls[:2] == ["pause", "play"]
+
+
+@pytest.mark.parametrize("answered", [True, False])
+async def test_an_mpris_pause_counts_as_its_own_only_after_the_answer(answered):
+    sessions, _ = await setup("idle", {"mpris::1": mpris_player()})
+
+    def signalled():
+        sessions.mpris.players["mpris::1"]["state"] = "paused"
+        sessions.transition("mpris::1", "playing", "paused")
+
+    async with sessions.bridge.lock:
+        begin = asyncio.create_task(sessions.begin("glance", "camera", deadline=0.1))
+        await asyncio.sleep(0.02)
+        if not answered:
+            signalled()
+        interruption = await begin
+        if answered:
+            signalled()
+        assert list(held(sessions, interruption)) == (["mpris::1"] if answered else [])
+    await sessions.end(interruption)
+    assert sessions.mpris.calls == ([("mpris::1", "play")] if answered else [])
+
+
+async def test_two_interruptions_that_begin_at_once_both_hold_the_film():
+    sessions, youtube = await setup()
+    first, second = await asyncio.gather(
+        sessions.begin("glance", "camera"), sessions.begin("assist", "listening")
+    )
+    assert list(held(sessions, first)) == list(held(sessions, second)) == [KEY]
+    await sessions.end(first)
+    assert youtube.calls == ["pause"]
+    await sessions.end(second)
+    assert youtube.calls == ["pause", "play"]
+
+
+async def test_a_read_that_ends_during_the_bridges_own_pause_does_not_disown_it():
+    sessions, youtube = await setup()
+    begun_early, late = asyncio.Event(), asyncio.Event()
+    control = youtube.control
+
+    async def refresh():
+        if not begun_early.is_set():  # the read made while the bridge was busy
+            begun_early.set()
+            await late.wait()
+
+    async def pause(request_id, command):
+        await control(request_id, command)
+        late.set()
+        await asyncio.sleep(0.02)
+
+    async with sessions.bridge.lock:
+        begin = asyncio.create_task(sessions.begin("glance", "camera"))
+        youtube.refresh, youtube.control = refresh, pause
+        await begun_early.wait()
+    interruption = await begin
+    assert list(held(sessions, interruption)) == [KEY]
+    await sessions.end(interruption)
+    assert youtube.calls == ["pause", "play"]

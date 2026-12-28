@@ -4,7 +4,7 @@ All three sit at `/org/bigscreen/Bridge` beside the KWin receiver and the Status
 
   org.bigscreen.Bridge.Interruptions
     Begin(s owner, s reason) -> s id   pause what plays; `owner` is glance, ambient, assist or cast
-    Guard(s owner, s reason) -> s id   pause nothing; resume what paused itself meanwhile
+    Guard(s owner, s reason) -> s id   pause nothing; resume what then paused itself
     End(s id)                          resume what this interruption paused, if still untouched
     List() -> s                        JSON [{"id", "owner", "reason", "players"}]
     Begin(s owner, s reason, s options) -> s   options: JSON {"release_audio": bool, "resume": bool}
