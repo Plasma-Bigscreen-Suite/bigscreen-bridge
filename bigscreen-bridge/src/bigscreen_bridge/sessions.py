@@ -11,8 +11,11 @@ player in between releases it.
 Whose pause it was decides, and a doubtful one counts as the viewer's: a film left paused costs one
 press, a film that starts by itself is wrong. The callers map their surface only once `begin` has
 answered, so an application cannot lose the focus to it before that. A pause that the bridge did not
-make is therefore the application's own only if the player was still playing when `begin` was called,
-by a reading made since then, and was not seen paused before the answer.
+make is therefore the application's own only if a reading requested after the answer went out said
+that it was still playing; what was read earlier proves nothing, however short ago. A pause that the
+bridge made counts as its own only if the reading right before it said playing. What an interruption
+does not hold for that reason it still takes over from another one that does, so that nothing plays
+under it.
 
 An interruption may also ask for the sound (`release_audio`): a paused player can keep the audio
 device to itself (Dolby or DTS passthrough), so the applications that can are told to close it, and
@@ -40,6 +43,9 @@ OWNERS = ("glance", "ambient", "assist", "cast", "home_assistant")
 EXPIRY = 6 * 3600  # seconds after which an interruption is dropped without resuming anything
 BEGIN_DEADLINE = 1.0  # seconds `begin` waits for its pauses before it answers anyway
 RELEASE_DEADLINE = 3.0  # seconds a caller that asks for the sound waits for it, pauses included
+ANSWER_SENT = 0.001  # seconds after which an answer returned to the caller's transport is on its way
+READ_LIMIT = 0.5  # seconds a reading may be old when the pause that rests on it is sent
+TAKES_EFFECT = 2.0  # seconds an application may take to carry out a pause it accepted
 RELEASE_POLL = 0.1  # seconds between reads of the applications that still have to close the device
 REASON_LIMIT = 128
 LIVE_LIMIT = 64  # interruptions at a time, of all owners together
@@ -59,11 +65,13 @@ class SessionController:
         # id -> {"owner", "reason", "started", "players": {key: {"identity", "settled"}}, "task",
         #        "resume": None or what `begin` said,
         #        "audio": None or {key: {"app", "identity", "ours"}}, the players asked for the sound
-        #        "unread": players held as they were last known, not read since `begin` was called,
-        #        "read": whether the first full read is over, "asked": players that took the bridge's
-        #        pause without confirming it, "answered": whether the caller has its answer}
+        #        "answered": None or when the caller had its answer, "played": players that played
+        #        after it, "asked": players that took the bridge's pause without confirming it,
+        #        "doubt": {key: since when}, players found paused, perhaps by the viewer}
         self.interruptions = {}
         self._tasks = set()
+        self.read_since = None  # when the reading in `players` was requested; None: not all of it was
+        self.told = {}  # player -> until when a pause of it is the viewer's, who sent it through the bridge
 
     def transition(self, key, previous, current):
         # Signals invalidate ownership even when several transitions occur between polls.
@@ -74,16 +82,31 @@ class SessionController:
                 return
             # An application that pauses itself keeps its hold; the next refresh settles it.
             for record in self.interruptions.values():
-                if record["answered"]:
-                    record["unread"].discard(key)  # it played until now
-                elif key in record["players"] and not self._own_pause(record, key):
+                if key in record["players"] and not self._own_pause(record, key):
                     self._not_ours(record, key)
+
+    def noticed(self, hook, then=lambda: None):
+        """An application announced a change. If the viewer plays a film that is held, it is theirs.
+
+        Read at once and without the locks: by the time they are free it may be paused again.
+        """
+        key = "app:" + hook.app
+        if key in self.receipts and key not in self.pending:
+            self._run(self._look(key, hook))
+        then()
+
+    async def _look(self, key, hook):
+        await hook.refresh()
+        if self._playback(hook) == "playing" and key in self.receipts and key not in self.pending:
+            self.receipts.pop(key)
+            self.release(key)
 
     async def observe(self, full=True):
         async with self.lock, self.bridge.lock:
             return await self.refresh(full)
 
     async def refresh(self, full=True):
+        since = asyncio.get_running_loop().time() if full else None  # when everything was asked
         # Sources that announce their own changes are re-read only when they said so.
         jobs = [hook.refresh() for hook in self.hooks().values() if full or getattr(hook, "stale", True)]
         if full or getattr(self.mpris, "dirty", True):
@@ -120,7 +143,8 @@ class SessionController:
                 or self.identity(player) != receipt["identity"]
             ):
                 self.receipts.pop(key, None)
-        self._settle(players, full)
+        self.read_since = since
+        self._settle(players, since)
         self.players = copy.deepcopy(players)
         self.observed = {key: player["state"] for key, player in players.items()}
         return self.players
@@ -133,21 +157,52 @@ class SessionController:
                 if record["resume"] is False:
                     self._leave_paused(record)
 
-    @staticmethod
-    def _own_pause(record, key):
+    def _own_pause(self, record, key):
         """Whether a pause found now, which the bridge did not see through, may be undone at the end."""
-        return key in record["asked"] or (record["answered"] and key not in record["unread"])
+        return not self._told(key) and (key in record["asked"] or key in record["played"])
+
+    def _told(self, key):
+        return self.told.get(key, 0) > asyncio.get_running_loop().time()
+
+    def _prove(self, record, key, state, since):
+        """It played when read, and the reading was requested after the answer."""
+        if (
+            state in ("playing", "buffering")
+            and None not in (since, record["answered"])
+            and since >= record["answered"]
+            and not self._told(key)
+        ):
+            record["played"].add(key)
 
     def _not_ours(self, record, key):
-        """The viewer paused it, or may have: this interruption does not hold it."""
+        """The viewer paused it, or may have: this interruption has no hold of its own on it."""
         record["players"].pop(key, None)
-        record["unread"].discard(key)
+        record["doubt"][key] = asyncio.get_running_loop().time()
         # Its audio device is still wanted if it is open.
         if record["audio"] and self._released(key) is not False:
             record["audio"].pop(key, None)
 
-    def _settle(self, players, full):
-        """Release holds the user took back; settle those now paused with the same content."""
+    def _inherit(self, record, keys=None):
+        """Take over what others have paused: ending those must not resume it under this one."""
+        taken = {}
+        for other in self.interruptions.values():
+            for key, hold in other["players"].items():
+                if (
+                    other is not record
+                    and hold["settled"]
+                    and key in self.receipts
+                    and key not in record["players"]
+                    and (keys is None or key in keys)
+                ):
+                    taken[key] = dict(hold)
+        record["players"].update(taken)
+        return taken
+
+    def _settle(self, players, since):
+        """Release holds the user took back; settle those now paused with the same content.
+
+        `since` is when the reading was requested, None if part of it is older.
+        """
         self._expire()
         for record in self.interruptions.values():
             for key, hold in list(record["players"].items()):
@@ -162,8 +217,7 @@ class SessionController:
                 elif hold["settled"]:
                     continue
                 elif player["state"] != "paused":
-                    if full:  # else this may be what was known before
-                        record["unread"].discard(key)
+                    self._prove(record, key, player["state"], since)
                 elif self._own_pause(record, key):
                     hold["settled"] = True
                     self.receipts[key] = {"identity": hold["identity"]}
@@ -175,6 +229,12 @@ class SessionController:
                     not player or self.identity(player) != target["identity"] or player["state"] == "playing"
                 ):
                     target["ours"] = False
+        for record in self.interruptions.values():
+            for key, doubted in list(record["doubt"].items()):
+                player = players.get(key)
+                if not player or (player["state"] != "paused" and since is not None and since >= doubted):
+                    del record["doubt"][key]  # taken back
+            self._inherit(record, record["doubt"])
 
     def release(self, key):
         """The player was commanded or changed by someone else: no interruption may resume it."""
@@ -184,6 +244,8 @@ class SessionController:
     @staticmethod
     def _drop(record, key):
         record["players"].pop(key, None)
+        record["doubt"].pop(key, None)
+        record["played"].discard(key)
         if record["audio"] and key in record["audio"]:
             record["audio"][key]["ours"] = False
 
@@ -194,7 +256,7 @@ class SessionController:
                 self.receipts.pop(key, None)
                 self.release(key)
 
-    def _hold(self, record, players):
+    def _hold(self, record, players, since=None):
         for key, player in players.items():
             # Music Assistant's player is never paused or resumed as part of a group.
             if (
@@ -203,6 +265,7 @@ class SessionController:
                 and player.get("state") == "playing"
             ):
                 record["players"].setdefault(key, {"identity": self.identity(player), "settled": False})
+                self._prove(record, key, player["state"], since)
 
     def _target(self, record, players):
         """The players whose sound is wanted: those held, and those paused with the device open."""
@@ -221,7 +284,7 @@ class SessionController:
         """Start an interruption and return its id within `deadline`, even while the bridge is busy."""
         interruption_id, record = self._start(owner, reason, pause, resume)
         await asyncio.wait({record["task"]}, timeout=deadline or BEGIN_DEADLINE)
-        record["answered"] = True
+        self._run(self._answered(record))
         return interruption_id
 
     async def begin_release(self, owner, reason, deadline=None, resume=None):
@@ -234,7 +297,7 @@ class SessionController:
         interruption_id, record = self._start(owner, reason, True, resume, release=True)
         await asyncio.wait({record["task"]}, timeout=until - asyncio.get_running_loop().time())
         await self._closed(record, until)
-        record["answered"] = True
+        self._run(self._answered(record))
         players = [
             {"player": key, "app": target["app"], "released": self._released(key)}
             for key, target in sorted(record["audio"].items())
@@ -250,6 +313,27 @@ class SessionController:
             or "nothing held it",
         )
         return {"interruption_id": interruption_id, "players": players}
+
+    async def _answered(self, record):
+        """Once the answer is on its way, see which of the players still play.
+
+        Asked after the answer, and in that order also when the bridge hangs in between: a player that
+        plays then was not paused by the viewer before. It does not wait for the locks, which a slow
+        launch may hold for long, nor for the players that do not answer.
+        """
+        await asyncio.sleep(ANSWER_SENT)
+        record["answered"] = asyncio.get_running_loop().time()
+        await asyncio.gather(
+            *(self._ask(record, key) for key, hold in list(record["players"].items()) if not hold["settled"])
+        )
+
+    async def _ask(self, record, key):
+        if hook := self._hook(key):
+            await hook.refresh()
+            state = self._playback(hook)
+        else:
+            state = await self.mpris.look(key)
+        self._prove(record, key, state, record["answered"])
 
     def _released(self, key):
         """Whether the application has let go of the audio device by now; None when it cannot tell."""
@@ -276,8 +360,7 @@ class SessionController:
                 return
             # A slow read is left to finish by itself; cancelling it could lose the app's announcement.
             read = asyncio.gather(*(hook.refresh() for hook in waiting))
-            self._tasks.add(read)
-            read.add_done_callback(self._finished)
+            self._run(read)
             await asyncio.wait({read}, timeout=left)
             await asyncio.sleep(min(RELEASE_POLL, max(until - loop.time(), 0)))
 
@@ -299,50 +382,26 @@ class SessionController:
             "task": None,
             "resume": resume,
             "audio": {} if release else None,
-            "unread": set(),
-            "read": False,
+            "answered": None,
+            "played": set(),
             "asked": set(),
-            "answered": False,
+            "doubt": {},
         }
         # What was playing a moment ago counts, even if the pausing has to wait for a lock, unless
         # it turns out to have been paused since.
         self._hold(record, self.players)
-        record["unread"].update(record["players"])
+        self._inherit(record)  # an `end` may be waiting for the same lock, before this one
         self._target(record, self.players)
         self.interruptions[interruption_id] = record
-        task = asyncio.create_task(self._begin(record, pause))
-        record["task"] = task
-        # MPRIS players announce their pauses (`transition`); applications with a hook are asked.
-        watches = [
-            asyncio.create_task(self._watch(record, key, hook))
-            for key in record["players"]
-            if (hook := self._hook(key))
-        ]
-        for started in (task, *watches):
-            self._tasks.add(started)
-            started.add_done_callback(self._finished)
+        record["task"] = self._run(self._begin(record, pause))
         return interruption_id, record
 
-    async def _watch(self, record, key, hook):
-        """Until `begin` has read everything or answered: whether the application still plays.
-
-        Without the locks, which a slow launch may hold for long. A `begin` that need not wait is
-        over before the first read.
-        """
-        while True:
-            await asyncio.sleep(RELEASE_POLL)
-            if record["read"] or record["answered"] or key not in record["players"]:
-                return
-            await hook.refresh()
-            if record["read"]:
-                return  # the bridge may have paused it by now
-            state = self._playback(hook)
-            if state == "paused":
-                if not record["answered"]:
-                    self._not_ours(record, key)
-                return
-            if state is not None:
-                record["unread"].discard(key)
+    def _run(self, work):
+        """Let `work` go on by itself; a failure is logged."""
+        task = asyncio.ensure_future(work)
+        self._tasks.add(task)
+        task.add_done_callback(self._finished)
+        return task
 
     def _hook(self, key):
         return self.hooks().get(key.removeprefix("app:"))
@@ -360,16 +419,9 @@ class SessionController:
 
     async def _begin(self, record, pause):
         async with self.lock, self.bridge.lock:
-            try:
-                await self.refresh()
-            finally:
-                record["read"] = True
-            self._hold(record, self.players)
-            for other in self.interruptions.values():
-                for key, hold in other["players"].items():
-                    # Paused for another interruption: ending that one must not resume it under this one.
-                    if other is not record and hold["settled"] and key in self.receipts:
-                        record["players"].setdefault(key, dict(hold))
+            await self.refresh()
+            self._hold(record, self.players, self.read_since)
+            self._inherit(record)
             self._target(record, self.players)
             if pause:
                 # A signal may release a hold while a pause is awaited, so iterate over a copy.
@@ -377,18 +429,23 @@ class SessionController:
                     player = self.players.get(key)
                     if hold["settled"] or not player or player["state"] != "playing":
                         continue
-                    if await self._paused_meanwhile(player):
-                        continue  # the last read decides whose pause it was
                     self.pending.add(key)
+                    theirs = self._told(key)  # the viewer has just paused it, only not visibly yet
                     try:
                         release = record["audio"] is not None and self._can_release(player)
                         result = await self._control(player, "pause", release)
-                        if result.get("changed") and result.get("completion_confirmed"):
+                        if (
+                            result.get("changed")
+                            and result.get("completion_confirmed")
+                            and not theirs
+                            and self._stopped_it(player)
+                        ):
                             hold["settled"] = True
                             self.receipts[key] = {"identity": hold["identity"]}
                     except BridgeError as exc:
-                        # One that takes the pause late, or then pauses itself, is still adopted.
-                        if exc.code == "state_not_confirmed":
+                        # One that takes the pause late, or pauses itself after the answer, is still
+                        # adopted. After any other error it is unknown whether the pause arrived.
+                        if exc.code == "state_not_confirmed" and not theirs and self._stopped_it(player):
                             record["asked"].add(key)
                     finally:
                         self.pending.discard(key)
@@ -404,17 +461,15 @@ class SessionController:
                     with contextlib.suppress(BridgeError):  # then reported as not released
                         await self._control(player, "pause", release=True)
             await self.refresh()
+            # One that paused itself for another interruption since the first read.
+            taken = self._inherit(record)
+            self._target(record, {key: self.players[key] for key in taken})
 
-    async def _paused_meanwhile(self, player):
-        """Whether an application read as playing is paused by now: other players can take seconds."""
-        hook = self._hook(player["id"])
-        if hook is None:
-            return False  # MPRIS control reads the player itself
-        await hook.refresh()
-        if self._playback(hook) != "paused":
-            return False
-        player.update(state="paused", audio_open=reported_audio(hook.state))
-        return True
+    def _stopped_it(self, player):
+        """Whether the pause just sent is what paused it: it played right before, and nobody else did."""
+        key = player["id"]
+        state, age = getattr(self._hook(key) or self.mpris, "found", None) or (player["state"], 0)
+        return state != "paused" and age <= READ_LIMIT and not self._told(key)
 
     @staticmethod
     def _can_release(player):
@@ -507,10 +562,41 @@ class SessionController:
         return tuple(media.get(key) for key in ("content_id", "video_id", "channel_id", "title"))
 
     def invalidate_app(self, app):
-        for key, player in self.players.items():
-            if player.get("app") == app:
-                self.receipts.pop(key, None)
-                self.release(key)
+        for key in self._of(app):
+            self.receipts.pop(key, None)
+            self.release(key)
+
+    def _of(self, app):
+        return {"app:" + app} | {key for key, player in self.players.items() if player.get("app") == app}
+
+    @contextlib.contextmanager
+    def commanded(self, app, command):
+        """Around an explicit command for `app`, from its arrival on: no interruption may undo it.
+
+        It may wait for a launch, and one that begins, or pauses the player, meanwhile must not take it.
+        `invalidate_app` comes first, also for a command that is then refused.
+        """
+        if command == "play":
+            for key in self._of(app):
+                self.told.pop(key, None)
+        with self._telling(self._of(app) if command == "pause" else ()):
+            try:
+                yield
+            finally:
+                self.invalidate_app(app)
+
+    @contextlib.contextmanager
+    def _telling(self, keys):
+        """The viewer pauses these: until that is done, and has taken effect, a pause is theirs."""
+        self.told.update(dict.fromkeys(keys, float("inf")))
+        try:
+            yield
+        finally:
+            for key in keys:
+                self.told[key] = asyncio.get_running_loop().time() + TAKES_EFFECT
+                hook = self._hook(key)
+                if hook and self._playback(hook) == "paused":
+                    del self.told[key]  # it took effect; what comes now is news
 
     async def _control(self, player, command, release=False):
         if player.get("role") == "music_assistant":
@@ -529,6 +615,8 @@ class SessionController:
         if command not in player["capabilities"]:
             raise BridgeError("unsupported", "The application does not support this operation")
         await hook.control(str(uuid.uuid4()), command, **({"release_audio": True} if release else {}))
+        found = getattr(hook, "found", None)  # what it read right before it sent the command
+        changed = changed if found is None else found[0] != desired
         for _ in range(20):
             await hook.refresh()
             state = hook.state
@@ -547,6 +635,25 @@ class SessionController:
             "stop_all",
         ):
             raise BridgeError("unsupported", "Unsupported global playback command")
+        paused = []
+        if command.startswith("pause"):
+            # Theirs from now on, also those an interruption pauses before the locks are free.
+            active = self.bridge.snapshot().get("active_app")
+            paused = [
+                key
+                for key, player in self.players.items()
+                if command == "pause_all" or (active and player.get("app") == active)
+            ]
+        with self._telling(paused):
+            for key in paused:
+                self.release(key)
+            try:
+                return await self._execute(command)
+            finally:
+                for key in paused:
+                    self.release(key)
+
+    async def _execute(self, command):
         async with self.lock, self.bridge.lock:
             await self.refresh()
             operation = "play" if command.startswith("resume") else command.split("_")[0]
@@ -569,6 +676,8 @@ class SessionController:
             for player in targets:
                 key = player["id"]
                 self.release(key)
+                if operation == "play":
+                    self.told.pop(key, None)
                 self.pending.add(key)
                 try:
                     result = await self._control(player, operation)

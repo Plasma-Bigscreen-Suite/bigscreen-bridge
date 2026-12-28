@@ -20,6 +20,8 @@ class Hook:
         pass
 
     async def control(self, request_id, command):
+        await self.refresh()  # as the real one, which reads before it sends
+        self.found = (self.state["media"]["state"], 0)
         self.calls.append(command)
         self.state["media"]["state"] = {"play": "playing", "pause": "paused", "stop": "idle"}[command]
 
@@ -33,6 +35,9 @@ class Registry:
 
     async def refresh(self):
         pass
+
+    async def look(self, key):
+        return self.players[key]["state"]
 
     async def control(self, key, command):
         self.calls.append((key, command))

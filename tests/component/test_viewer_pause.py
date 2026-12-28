@@ -1,11 +1,17 @@
 """A film the viewer pauses around `Begin` or `Guard` stays paused; one that pauses itself goes on.
 
 The film is a program of its own on a private bus: Stremio TV's control interface, or a plain MPRIS
-player. The bridge hangs as a stopped process does: what is sent to it waits in its socket.
+player. Most tests have the bridge in this process, where it hangs by not reading its socket. In the
+last ones it is a process of its own (bridge_process.py) that is really stopped.
 """
 
 import asyncio
+import functools
 import json
+import os
+import signal as signals
+import sys
+from pathlib import Path
 
 import pytest
 from bigscreen_bridge.mpris import PATH as MPRIS_PATH
@@ -13,16 +19,29 @@ from bigscreen_bridge.mpris import PLAYER, ROOT, MprisRegistry
 from bigscreen_bridge.sessions import SessionController
 from bigscreen_bridge.stremio import BUS_NAME, OBJECT_PATH, StremioHook
 from component_peers import close, until
-from dbus_next import Variant
+from dbus_next import Message, MessageType, Variant
 from dbus_next.aio import MessageBus
 from dbus_next.constants import PropertyAccess
 from dbus_next.service import ServiceInterface, dbus_property, method, signal
-from test_local import local, start  # noqa: F401  (`local` is a fixture)
+from test_local import execute, local, start  # noqa: F401  (`local` is a fixture)
 
 TAKE = '{"release_audio": true, "resume": true}'
 
 
-class HookFilm(ServiceInterface):
+class Film:
+    """What both kinds share: the viewer may pause right after a given read of the bridge."""
+
+    pause_after = None
+
+    def read(self):
+        if self.pause_after is not None:
+            self.pause_after -= 1
+            if self.pause_after == 0:
+                self.pause_after = None
+                asyncio.get_running_loop().call_soon(self.change, "paused")
+
+
+class HookFilm(Film, ServiceInterface):
     """Stremio TV: its control interface, with a device that only `release_audio` closes."""
 
     bus_name, path = BUS_NAME, OBJECT_PATH
@@ -38,6 +57,8 @@ class HookFilm(ServiceInterface):
             self.calls.append(data["command"])
             self.audio_open = data["command"] == "play" or not data.get("release_audio")
             self.change({"play": "playing", "pause": "paused"}[data["command"]])
+        else:
+            self.read()
         result = {
             "protocol": 1,
             "ready": True,
@@ -68,7 +89,7 @@ class MprisRoot(ServiceInterface):
         return "Film"
 
 
-class MprisFilm(ServiceInterface):
+class MprisFilm(Film, ServiceInterface):
     """Any other player."""
 
     bus_name, path = ROOT + ".film", MPRIS_PATH
@@ -79,6 +100,7 @@ class MprisFilm(ServiceInterface):
 
     @dbus_property(access=PropertyAccess.READ)
     def PlaybackStatus(self) -> "s":  # noqa: F821
+        self.read()
         return self.playback.capitalize()
 
     @dbus_property(access=PropertyAccess.READ)
@@ -127,6 +149,7 @@ async def watching(request, local, peers, bus, private_bus):  # noqa: F811
     registry = MprisRegistry(bus)
     b.stremio = StremioHook(bus, True)
     b.sessions = SessionController(b, registry)
+    b.stremio.on_change = functools.partial(b.sessions.noticed, b.stremio)
     registry.changed = b.sessions.transition
     await b.stremio.subscribe()
     await registry.initialize()
@@ -189,9 +212,190 @@ async def test_a_film_that_pauses_itself_after_the_answer_is_resumed(watching, b
     if busy:  # with a slow launch; the answer does not wait for it
         await b.lock.acquire()
     reply = await call("Interruptions", "Guard", "glance", "glance_interactive")
+    await asyncio.sleep(0.05)  # until the surface is mapped and has the focus
     film.change("paused")
     if busy:
         await asyncio.sleep(0.05)
         b.lock.release()
     await call("Interruptions", "End", interruption(reply))
     assert film.calls == ["play"] and film.playback == "playing"
+
+
+# --- the moment of the viewer's pause ------------------------------------------------------------
+
+CALLS = {"Begin": ("Begin",), "Guard": ("Guard",), "Begin+release": ("Begin", TAKE)}
+STAYS = "stays paused"
+# Why a film is played at the end although the viewer pressed pause.
+CONTRACT = "after the answer it looks like a film that lost the focus, which has to go on"
+ROUND_TRIP = "between the bridge's last read and its pause, one round trip"
+NOTHING = "the film was paused already, so the application has nothing to tell"
+BEGINS, ALL = ("Begin", "Begin+release"), tuple(CALLS)
+MOMENTS = [
+    # when, through what, which calls, at `End`
+    ("before the call", "application", ALL, STAYS),
+    ("before the call", "bridge", ALL, STAYS),
+    ("while it reads, before the answer", "application", ALL, STAYS),
+    ("while it reads, before the answer", "bridge", ALL, STAYS),
+    ("while it waits for a launch, before the answer", "application", ALL, STAYS),
+    ("while it waits for a launch, before the answer", "bridge", ALL, STAYS),
+    ("while it waits for a launch, after the answer", "application", ALL, CONTRACT),
+    ("while it waits for a launch, after the answer", "bridge", ALL, STAYS),
+    ("after its first read", "application", ALL, STAYS),
+    ("after its last read", "application", ("Guard",), STAYS),
+    ("after its last read", "application", BEGINS, ROUND_TRIP),
+    ("after its pause", "application", BEGINS, NOTHING),
+    ("after its pause", "bridge", BEGINS, STAYS),
+    ("after its pause, played first", "application", BEGINS, STAYS),
+    ("after the answer", "application", ("Guard",), CONTRACT),
+    ("after the answer", "bridge", ("Guard",), STAYS),
+]
+
+
+async def slow_player(address, seconds):
+    """Another MPRIS player, which takes its time to answer; `quick()` ends that."""
+    connection = await MessageBus(bus_address=address).connect()
+    quick = asyncio.Event()
+
+    def answer(message):
+        if message.message_type != MessageType.METHOD_CALL:
+            return None
+        reply = Message.new_error(message, "org.example.Error", "no")
+        asyncio.get_running_loop().call_later(0 if quick.is_set() else seconds, connection.send, reply)
+        return True
+
+    connection.add_message_handler(answer)
+    await connection.request_name(ROOT + ".slow")
+    return connection, quick.set
+
+
+@pytest.mark.parametrize(
+    "when,through,member,at_end",
+    [(when, through, member, at_end) for when, through, members, at_end in MOMENTS for member in members],
+)
+async def test_the_moment_of_the_viewers_pause(watching, private_bus, when, through, member, at_end):
+    b, film, call = watching
+    loop = asyncio.get_running_loop()
+    deadline = 3 if member == "Begin+release" else 1
+
+    async def viewer_pauses():
+        if through == "application":
+            film.change("paused")
+        elif isinstance(film, HookFilm):
+            assert (await execute(call, {"id": "p", "command": "pause", "app": "stremio"}))["ok"]
+        else:
+            await b.execute({"id": "p", "command": "pause_all"})
+
+    def begin():
+        name, *options = CALLS[member]
+        return asyncio.create_task(call("Interruptions", name, "glance", "why", *options))
+
+    slow = None
+    started = loop.time()
+    if when == "before the call":
+        await viewer_pauses()
+        taking = begin()
+    elif when.startswith("while it reads"):
+        slow, quick = await slow_player(private_bus, deadline + 0.2)  # it must not hold up the answer
+        started = loop.time()
+        taking = begin()
+        await asyncio.sleep(0.3)
+        pausing = asyncio.create_task(viewer_pauses())
+    elif when.startswith("while it waits"):
+        await b.lock.acquire()
+        taking = begin()
+        await asyncio.sleep(deadline + 0.2 if when.endswith("after the answer") else 0.3)
+        pausing = asyncio.create_task(viewer_pauses())
+        await asyncio.sleep(0.1)
+        if not when.endswith("after the answer"):
+            await taking
+            await asyncio.sleep(0.05)
+        b.lock.release()
+    else:
+        if when.endswith("read"):
+            film.pause_after = 1 if "first" in when else 2
+        taking = begin()
+    reply = await taking
+    if when.startswith("while it reads"):
+        assert loop.time() - started < deadline + 0.15
+        quick()
+    if when.startswith("while"):
+        await pausing
+    if when.startswith(("after its pause", "after the answer")):
+        await asyncio.sleep(0.05)
+        if when.endswith("played first"):
+            film.change("playing")
+            await asyncio.sleep(0.05)
+        await viewer_pauses()
+        await asyncio.sleep(0.05)
+    await call("Interruptions", "End", interruption(reply))
+    if slow:
+        await close(slow)
+    assert ("play" in film.calls) == (at_end != STAYS), film.calls
+    assert film.playback == ("paused" if at_end == STAYS else "playing")
+    assert b.sessions.receipts == {} or through == "bridge"  # `pause_all` keeps its own
+
+
+# --- a bridge that is really stopped -------------------------------------------------------------
+
+
+@pytest.mark.parametrize("cls", [HookFilm, MprisFilm], ids=["hook", "mpris"])
+@pytest.mark.parametrize(
+    "command,read,seconds",
+    [
+        ("begin", 1, 1.5),  # past the bridge's deadline
+        ("guard", 1, 1.5),
+        ("take", 1, 3.5),
+        ("begin", 1, 0.6),  # within it
+        ("guard", 2, 1.5),  # the last read before the answer
+        ("begin", 2, 0.8),  # the read right before its own pause
+        ("take", 2, 0.8),
+    ],
+)
+async def test_a_film_paused_while_the_bridge_is_stopped_inside_begin(
+    private_bus, cls, command, read, seconds
+):
+    """SIGSTOP as the bridge has sent its `read`-th read of the film, which still says playing."""
+    connection = await MessageBus(bus_address=private_bus).connect()
+    film = cls()
+    film.export(connection)
+    await connection.request_name(film.bus_name)
+    process = await asyncio.create_subprocess_exec(
+        sys.executable,
+        str(Path(__file__).with_name("bridge_process.py")),
+        private_bus,
+        stdin=asyncio.subprocess.PIPE,
+        stdout=asyncio.subprocess.PIPE,
+    )
+
+    async def answer():
+        return json.loads(await asyncio.wait_for(process.stdout.readline(), 15))
+
+    stopped, reads = asyncio.Event(), 0
+
+    def seen(message):
+        nonlocal reads
+        if message.member == "Execute" or (message.member == "GetAll" and message.body == [PLAYER]):
+            reads += 1
+            if reads == read:
+                os.kill(process.pid, signals.SIGSTOP)
+                stopped.set()
+
+    try:
+        assert await answer() == ["playing"]
+        connection.add_message_handler(seen)
+        process.stdin.write(command.encode() + b"\n")
+        await asyncio.wait_for(stopped.wait(), 5)
+        await asyncio.sleep(0.1)
+        assert film.calls == []
+        film.change("paused")
+        await asyncio.sleep(seconds)
+        os.kill(process.pid, signals.SIGCONT)
+        await answer()
+        await asyncio.sleep(0.3)
+        process.stdin.write(b"end\n")
+        await answer()
+        assert "play" not in film.calls and film.playback == "paused"
+    finally:
+        process.kill()
+        await process.wait()
+        await close(connection)

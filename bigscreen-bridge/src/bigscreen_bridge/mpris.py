@@ -69,6 +69,7 @@ class MprisRegistry:
         self.dirty = True  # a full re-read is owed
         self.on_change = lambda: None
         self.followers = {}  # app id -> hook whose changes this player announces
+        self.found = None  # (state, seconds since it was asked) as the last command was sent
         self.settling = {}  # app id -> timer for the follow-up read
 
     def follow(self, app, hook):
@@ -266,6 +267,12 @@ class MprisRegistry:
         await call(self.bus, fresh["bus_name"], PATH, PLAYER, "Pause")
         return {"changed": True}
 
+    async def look(self, key):
+        """The state of one player as it is now; None when it does not answer. Changes nothing here."""
+        record = self.players.get(key)
+        fresh = await self._read(record["bus_name"]) if record else None
+        return fresh["state"] if fresh and fresh["id"] == key else None
+
     async def control(self, key, command):
         # Re-read actual status before issuing an idempotent operation; never toggle.
         record = self.players.get(key)
@@ -276,6 +283,8 @@ class MprisRegistry:
                 "music_assistant_required",
                 "Sendspin must be controlled through its associated Music Assistant entity",
             )
+        loop = asyncio.get_running_loop()
+        asked = loop.time()
         fresh = await self._read(record["bus_name"])
         if not fresh or fresh["id"] != key:
             raise BridgeError("not_ready", "The underlying MPRIS player changed")
@@ -286,6 +295,7 @@ class MprisRegistry:
             return {"changed": False, "state": desired, "completion_confirmed": True}
         if command not in fresh["capabilities"]:
             raise BridgeError("unsupported", "MPRIS player does not support this command")
+        self.found = (fresh["state"], loop.time() - asked)
         await call(
             self.bus,
             fresh["bus_name"],

@@ -696,14 +696,16 @@ class Bridge:
             if not isinstance(request.get("muted"), bool):
                 raise BridgeError("invalid_request", "Muted must be boolean")
             kwargs["muted"] = request["muted"]
-        async with self.lock:
-            try:
-                result = await hook.control(request["id"], command, **kwargs)
-            except BridgeError as exc:
-                self.diagnostics.hook_error(hook, exc)
-                raise
-            await self.notify()
-            return result
+        sessions = self.sessions
+        with sessions.commanded(adapter.app, command) if sessions else contextlib.nullcontext():
+            async with self.lock:
+                try:
+                    result = await hook.control(request["id"], command, **kwargs)
+                except BridgeError as exc:
+                    self.diagnostics.hook_error(hook, exc)
+                    raise
+                await self.notify()
+                return result
 
     async def search_results(self, request):
         """The videos of the YouTube search on screen. Read-only: no focus, launch or `self.lock`."""
@@ -1139,6 +1141,8 @@ async def serve(config_path, diagnostics=None):
         mpris.follow("vacuumtube", bridge.vacuumtube)
         for hook in hooks + components:
             hook.on_change = wake.set
+            if hook in hooks:
+                hook.on_change = functools.partial(bridge.sessions.noticed, hook, wake.set)
             await hook.subscribe()
         await asyncio.gather(
             bridge.power.initialize(), bridge.audio.refresh(), mpris.initialize(), bridge.lights.refresh()
