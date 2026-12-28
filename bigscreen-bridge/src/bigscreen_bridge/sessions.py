@@ -54,6 +54,10 @@ RELEASE_POLL = 0.1  # seconds between reads of the applications that still have 
 REASON_LIMIT = 128
 LIVE_LIMIT = 64  # interruptions at a time, of all owners together
 OWNER_LIMITS = {"home_assistant": 16}  # a paired client must not lock the television's components out
+# Why a film stays paused, for the journal.
+TOLD = "it was paused through the bridge"
+UNPROVEN = "it was not seen playing after the answer"
+TAKEN_BACK = "it was played, commanded or changed meanwhile"
 CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 
 
@@ -71,7 +75,8 @@ class SessionController:
         #        "audio": None or {key: {"app", "identity", "ours"}}, the players asked for the sound
         #        "answered": None or when the caller had its answer, "played": players that played
         #        after it, "asked": players that took the bridge's pause without confirming it,
-        #        "doubt": {key: since when}, players found paused, perhaps by the viewer}
+        #        "doubt": {key: since when}, players found paused, perhaps by the viewer,
+        #        "why": {key: reason} for the players that were held and are not to be resumed}
         self.interruptions = {}
         self._tasks = set()
         self.read_since = None  # when the reading in `players` was requested; None: not all of it was
@@ -79,7 +84,7 @@ class SessionController:
         self.heard = {}  # MPRIS player -> {state: when it announced it} since the bridge began to pause it
 
     def transition(self, key, previous, current):
-        self._hear(key, current)
+        self._hear(key, previous, current)
         # Signals invalidate ownership even when several transitions occur between polls.
         if key not in self.pending and previous != current:
             self.receipts.pop(key, None)
@@ -91,10 +96,10 @@ class SessionController:
                 if key in record["players"] and not self._own_pause(record, key):
                     self._not_ours(record, key)
 
-    def _hear(self, key, current):
+    def _hear(self, key, previous, current):
         """Keep what an MPRIS player announced, also for the application whose hook owns the playback."""
-        if not key.startswith("mpris:"):
-            return
+        if not key.startswith("mpris:") or previous == current == "playing":
+            return  # some repeat it with every change of the title
         now = asyncio.get_running_loop().time()
         if current == "playing":
             self.heard[key] = {"playing": now}
@@ -208,6 +213,7 @@ class SessionController:
 
     def _not_ours(self, record, key):
         """The viewer paused it, or may have: this interruption has no hold of its own on it."""
+        record["why"].setdefault(key, TOLD if self._told(key) else UNPROVEN)
         record["players"].pop(key, None)
         record["doubt"][key] = asyncio.get_running_loop().time()
         # Its audio device is still wanted if it is open.
@@ -275,7 +281,8 @@ class SessionController:
 
     @staticmethod
     def _drop(record, key):
-        record["players"].pop(key, None)
+        if record["players"].pop(key, None):
+            record["why"][key] = TAKEN_BACK
         record["doubt"].pop(key, None)
         record["played"].discard(key)
         if record["audio"] and key in record["audio"]:
@@ -418,6 +425,7 @@ class SessionController:
             "played": set(),
             "asked": set(),
             "doubt": {},
+            "why": {},
         }
         # What was playing a moment ago counts, even if the pausing has to wait for a lock, unless
         # it turns out to have been paused since.
@@ -463,25 +471,33 @@ class SessionController:
                         continue
                     self.pending.add(key)
                     # The viewer has just paused it, only its state does not show that yet.
-                    theirs = self._told(key) or self._shown_paused(key)
+                    theirs = (
+                        TOLD
+                        if self._told(key)
+                        else "its MPRIS player said paused"
+                        if self._shown_paused(key)
+                        else None
+                    )
                     for source in (key, *self._companions(key)):
                         self.heard.pop(source, None)
                     try:
                         release = record["audio"] is not None and self._can_release(player)
                         result = await self._control(player, "pause", release)
-                        if (
-                            result.get("changed")
-                            and result.get("completion_confirmed")
-                            and not theirs
-                            and self._stopped_it(player)
-                        ):
+                        if not result.get("changed"):
+                            theirs = theirs or "it was paused already"
+                        if reason := theirs or self._not_stopped(player):
+                            record["why"][key] = reason
+                        elif result.get("completion_confirmed"):
                             hold["settled"] = True
                             self.receipts[key] = {"identity": hold["identity"]}
                     except BridgeError as exc:
                         # One that takes the pause late, or pauses itself after the answer, is still
                         # adopted. After any other error it is unknown whether the pause arrived.
-                        if exc.code == "state_not_confirmed" and not theirs and self._stopped_it(player):
-                            record["asked"].add(key)
+                        if exc.code == "state_not_confirmed":
+                            if reason := theirs or self._not_stopped(player):
+                                record["why"][key] = reason
+                            else:
+                                record["asked"].add(key)
                     finally:
                         self.pending.discard(key)
             for key in list(record["audio"] or ()):
@@ -500,17 +516,24 @@ class SessionController:
             taken = self._inherit(record)
             self._target(record, {key: self.players[key] for key in taken})
 
-    def _stopped_it(self, player):
-        """Whether the pause just sent is what paused it: it played right before, and nobody else did."""
+    def _not_stopped(self, player):
+        """Why the pause just sent is not what paused it; None if it played right before, and nobody
+        else did."""
         key = player["id"]
+        if self._told(key):
+            return TOLD
         found = getattr(self._hook(key) or self.mpris, "found", None)
-        if found is None or self._told(key):
-            return False
+        if found is None:
+            return "it was not read before the pause"
         state, asked, sent = found
         for heard in (self.heard.get(source, {}) for source in (key, *self._companions(key))):
-            if heard.get("paused", sent) < sent or heard.get("playing", sent) > sent:
-                return False
-        return state != "paused" and sent - asked <= READ_LIMIT
+            if heard.get("paused", sent) < sent:
+                return "its MPRIS player announced a pause before that of the bridge"
+            if heard.get("playing", sent) > sent:
+                return TAKEN_BACK
+        if state == "paused":
+            return "it was paused already"
+        return None if sent - asked <= READ_LIMIT else "it answered too slowly"
 
     @staticmethod
     def _can_release(player):
@@ -542,6 +565,11 @@ class SessionController:
             if resume is False:
                 self._leave_paused(record)
                 return
+            for key, reason in record["why"].items():
+                player = self.players.get(key)
+                if key not in record["players"] and player and player["state"] == "paused":
+                    app = player.get("app") or "another player"
+                    LOG.info("%s stays paused after %s: %s", app, record["owner"], reason)
             for key, hold in record["players"].items():
                 player = self.players.get(key)
                 receipt = self.receipts.get(key)

@@ -836,8 +836,8 @@ What remains depends on how soon the bridge learns what the viewer did in the ap
 | Flimmer, which has no MPRIS player | up to 0.5 seconds later (it publishes its state twice a second) |
 | Any other MPRIS player | once it reports it |
 
-These are the applications' own intervals; one that is busy or hangs takes longer, and the bridge cannot
-tell. In these cases a film the viewer paused is played at `End`:
+These delays were read from the applications' source code; they have not been measured on a television. An
+application that is busy or hangs takes longer, and the bridge cannot tell. In these cases a film the viewer paused is played at `End`:
 
 - **Just before the bridge's pause, or before the answer:** the viewer pauses in the application, and the
   bridge does not know yet when it sends its own pause, or when it reads the player after the answer. This
@@ -864,7 +864,13 @@ The price is that some films stay paused although the viewer did not pause them:
   `Begin` that was answered before that pause, the reading after the answer usually still counts; with
   `release_audio`, whose answer waits for the pause, the film stays paused.
 - An application whose MPRIS player says paused, or announces late that it plays, while its hook says
-  playing.
+  playing: for example when an interruption begins right after another one ended, before VacuumTube's player
+  has announced the play. An application with a second MPRIS player that stays paused is not resumed at all;
+  the bridge cannot tell which of them shows the film, so it does not let one that plays outweigh one that
+  is paused.
+
+When the bridge leaves a player paused at `End` that the interruption held, it writes one line to the journal
+with the application, the owner and the reason, and no title.
 
 Ending an interruption resumes a player only if its receipt still exists, its content
 is unchanged, it is still paused, and no other interruption holds it. A player the user
@@ -1021,15 +1027,18 @@ like a WebSocket session's (a repeated id returns the first reply).
 camera content that names an `entity` and has no `sources` (`content.type` `camera`, or
 the `camera` and `cameras` experiences); any other `show` or `open` is `invalid_request`. The bridge
 sends it to every connected client as a `glance_request` event and answers
-`result: {"delivered": true}`, or `unavailable` when no client is connected and
-`unsupported` while Glance is not on the bus. Delivered means sent, not granted.
+`result: {"delivered": true}` when it was sent to at least one, `unavailable` when it was sent to none and
+`unsupported` while Glance is not on the bus. Delivered means sent, not granted. **Every** paired client
+with an open connection counts, also one that ignores the event, such as a remote on a phone: no client
+tells the bridge that it is Home Assistant. So `delivered` does not say that Home Assistant is connected.
 
 It also takes a selection made on a card with the remote: `{"request_id", "command": "select",
 "arguments": {"overlay_id", "ref"}}`, where `ref` is that of the chosen item or action (see Cards)
 and nothing else is allowed. It goes out as the same `glance_request` event, with the same answers;
 from a Glance that does not list `card_select` in the `features` of its `get_state` it is
 `unsupported`. The bridge does not check that the card with this `ref` is on screen. Delivered means
-sent, not played.
+sent, not played: Glance closes the card then, and nothing happens if only other clients than Home Assistant
+were connected.
 
 The bridge does not verify who on the session bus makes the request, it broadcasts a repeated
 `request_id` again, and every paired WebSocket client receives the `ref`. What protects a selection is

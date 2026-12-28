@@ -453,7 +453,8 @@ class Bridge:
                 await self.broadcast(frame)
 
     async def broadcast(self, frame):
-        await asyncio.gather(*(self.send(client, frame) for client in list(self.clients)))
+        """Send `frame` to every client; whether it went out to at least one."""
+        return any(await asyncio.gather(*(self.send(client, frame) for client in list(self.clients))))
 
     def later(self, coroutine):
         """Run `coroutine` without waiting for it; a failure is logged by class name only."""
@@ -530,11 +531,11 @@ class Bridge:
             if not self.owned("glance") or self.components.hooks["glance"].state is None:
                 raise BridgeError("unsupported", "Glance is not running")
             data = validate_request(data, self.components.hooks["glance"].state)
-            if not self.clients:
-                raise BridgeError("unavailable", "No Home Assistant client is connected")
-            await self.broadcast(
+            # Which client is Home Assistant is not known: none of them says so.
+            if not await self.broadcast(
                 {"type": "event", "event": "glance_request", "at": round(time.time(), 3), "data": data}
-            )
+            ):
+                raise BridgeError("unavailable", "No client is connected")
         except BridgeError as exc:
             return json.dumps(refusal(exc.code, str(exc), request_id))
         return json.dumps({"id": request_id, "ok": True, "result": {"delivered": True}})
@@ -548,11 +549,13 @@ class Bridge:
         return True
 
     async def send(self, client, data):
+        """Whether it went out; a client that is no longer paired, or whose connection broke, is closed."""
         try:
             async with asyncio.timeout(5):
                 if not await self.client_authorized(client):
-                    return
+                    return False
                 await client.send_json(data)
+                return True
         except (ConnectionError, RuntimeError, TimeoutError) as exc:
             if client in self.clients:
                 self.close_reasons[client] = (
@@ -560,6 +563,7 @@ class Bridge:
                 )
             self.clients.discard(client)
             await client.close()
+            return False
 
     async def refresh_installed(self):
         """Re-read the installed Flatpak apps; on failure keep what the bridge knew."""

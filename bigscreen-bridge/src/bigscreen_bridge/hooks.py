@@ -205,8 +205,8 @@ class Hook:
         loop = asyncio.get_running_loop()
         asked = loop.time()
         await self.refresh()
-        if command == "pause" and loop.time() - asked > READ_LIMIT:
-            asked = loop.time()  # one slow answer; whose pause it is rests on a recent one
+        if command == "pause" and self.state and loop.time() - asked > READ_LIMIT:
+            asked = loop.time()  # a slow answer; whose pause it is rests on a recent one
             await self.refresh()
         if not self.is_ready():
             raise BridgeError("not_ready", f"{self.label} player is unavailable")

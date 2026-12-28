@@ -586,3 +586,28 @@ async def test_couchloom_cast_may_guard_while_its_name_is_on_the_bus(local, peer
     assert b.sessions.mpris.calls == []  # a guard pauses nothing
     cast.stop()  # the receiver went away: its guard ends by itself
     await until(lambda: guard not in b.sessions.interruptions)
+
+
+async def test_a_selection_that_reaches_no_client_is_not_delivered(local, peers):
+    """One whose token was revoked, or whose connection broke, is still in the list until it is sent to."""
+    b, http, call = local
+    await start(b, peers, "glance", state_of("glance", **CARDS))
+    async with http.ws_connect("/ws", headers=AUTH) as ws:
+        await ws.receive_json()
+        (client,) = b.clients
+        b.client_auth[client] = "Bearer revoked"
+        reply = await glance(call, SELECT)
+    assert reply["error"]["code"] == "unavailable"
+
+
+async def test_a_selection_that_reaches_one_of_two_clients_is_delivered(local, peers):
+    b, http, call = local
+    await start(b, peers, "glance", state_of("glance", **CARDS))
+    async with (
+        http.ws_connect("/ws", headers=AUTH) as first,
+        http.ws_connect("/ws", headers=AUTH) as second,
+    ):
+        await first.receive_json()
+        await second.receive_json()
+        b.client_auth[next(iter(b.clients))] = "Bearer revoked"
+        assert (await glance(call, SELECT))["result"] == {"delivered": True}

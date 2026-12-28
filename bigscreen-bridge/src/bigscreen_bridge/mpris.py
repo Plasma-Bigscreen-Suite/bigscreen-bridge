@@ -247,6 +247,9 @@ class MprisRegistry:
         # A slow player holds up the others' answers; a pause announced meanwhile is newer.
         for key in self.paused & players.keys():
             players[key]["state"] = "paused"
+        for key, player in players.items():
+            if player["state"] == "playing" and self.players.get(key, player)["state"] == "paused":
+                self.changed(key, "paused", "playing")  # its announcement, still to come, is then no news
         self.players = players
         self.owners = {record["owner"]: key for key, record in players.items()}
         present = {record["app"] for record in players.values()}
@@ -293,7 +296,7 @@ class MprisRegistry:
         loop = asyncio.get_running_loop()
         asked = loop.time()
         fresh = await self._read(record["bus_name"])
-        if command == "pause" and loop.time() - asked > READ_LIMIT:
+        if command == "pause" and fresh and loop.time() - asked > READ_LIMIT:
             asked = loop.time()  # as for the hooks
             fresh = await self._read(record["bus_name"])
         if not fresh or fresh["id"] != key:
