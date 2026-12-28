@@ -802,30 +802,45 @@ it began. A hold is *settled* once the player is paused with the same content, w
 the bridge paused it or the application paused itself (Stremio TV pauses when it loses
 focus); settling records the ordinary receipt.
 
-A film the viewer pauses around the beginning stays paused. The bridge takes a pause for the player's
-hold only when it has reason to:
+A film the viewer pauses around the beginning stays paused. A pause is undone at `End` only when one of
+these holds:
 
-- it sent the pause itself, to a player that was still playing when read right before; or
-- the player paused after `Begin` or `Guard` was answered, and the bridge knows that it played until
-  then: it read it as playing after the call came in, or the MPRIS player announced the pause after
-  the answer. Callers show a surface that takes the keyboard only after the answer, so an application
-  cannot lose the focus to it earlier.
+- The bridge made it: it read the player right before, as playing, and sent the pause within half a
+  second of asking.
+- The player paused by itself after `Begin` or `Guard` was answered: a reading the bridge asked for after
+  it sent the answer said that it was still playing. Callers show a surface that takes the keyboard only
+  after the answer, so an application cannot lose the focus to it earlier. The bridge asks the players it
+  holds and has not paused as soon as the answer is out, also while a launch or another player keeps it
+  busy. No earlier reading counts.
 
-Any other pause counts as the viewer's: the player is not held, and nothing starts it (an open audio
-device is still closed for `release_audio`). So one that was paused before the call, though the bridge
-last knew it as playing, or while the call was unanswered, stays paused. While a slow command keeps the
-bridge from pausing, it reads the held applications ten times a second until it answers.
+Any other pause counts as the viewer's: the player is not held, and nothing starts it (an open audio device
+is still closed for `release_audio`). A pause sent through the bridge (`pause`, `pause_active`,
+`pause_all`) is always the viewer's, from the moment it arrives, also while it or `Begin` waits for a
+launch, and for 2 seconds after an application accepted it without pausing yet.
 
-What the bridge cannot tell apart:
+An interruption also takes over every player that another one has paused, also when the player pauses while
+it begins, so nothing plays under an interruption until the last one that holds the player has ended.
 
-- The bridge hangs or is too slow, and the caller stops waiting and shows its surface without an
-  answer. An application that then pauses itself looks like one the viewer paused, and stays paused.
-  The same goes for an application that could not be read between the call and an early answer.
-- After the answer, a viewer's pause that reaches the application directly looks like a pause of its
-  own and is undone at `End`, for a `Guard`, or for a `Begin` whose pausing is still waiting. An
-  explicit command through the bridge is never undone.
-- A viewer's pause between the last read and the answer or the bridge's own pause: about a tenth of a
-  second while the bridge is busy, else only the time between two messages.
+What remains, because the bridge cannot tell it apart:
+
+- **After the answer**, a viewer's pause that reaches the application directly looks like a pause of its own
+  and is undone at `End`. This concerns a `Guard`, and a `Begin` whose own pause is still waiting (for a
+  launch, up to 25 seconds) or was refused.
+- **One round trip:** a viewer's pause between the application's last answer and the arrival of the bridge's
+  pause. Half a second at most; when the bridge finds that more time went by, it does not count the pause as
+  its own.
+- **After the bridge's pause**, a viewer who plays and pauses again in an application with a control hook
+  before the bridge has read it once: one round trip for one that announces its changes, up to 2 seconds
+  (longer behind a slow command) for one that does not, and as long as the bridge hangs. MPRIS players
+  announce both changes, and they count.
+
+The price is that some films stay paused although the viewer did not pause them:
+
+- **A caller whose own deadline passes without an answer** and that shows its surface: an application that
+  then pauses itself stays paused, also when the late answer is adopted and ended.
+- An application that pauses itself before it has answered the reading that follows the answer, or that did
+  not answer it.
+- A film the bridge paused more than half a second after it asked for its state.
 
 Ending an interruption resumes a player only if its receipt still exists, its content
 is unchanged, it is still paused, and no other interruption holds it. A player the user
@@ -944,7 +959,8 @@ is busy; `End` waits for the pausing to finish first. When the owner's name leav
 bus, its interruptions end as if the plain `End` was called, so a component that crashes never
 leaves the TV paused, unless it gave `Begin` `{"resume": false}`. A component calls `Begin` before
 it shows a surface that takes the keyboard, waits for the answer, and calls `End` after it has given
-the keyboard back. An application that pauses itself before the answer is not resumed.
+the keyboard back. An application that pauses itself before the answer is not resumed. That includes a
+caller that stopped waiting and showed its surface without one.
 
 D-Bus has no optional arguments, so the forms with options are the same members with one more
 string argument, a JSON object (at most 16 KiB; any other key or type is
