@@ -31,8 +31,7 @@ jobs:
   ci:
     permissions:
       contents: read
-    # moves to @latest once shreyasajj/ci releases it, before this merges
-    uses: shreyasajj/ci/.github/workflows/python.yml@feat/portable-ci-guards
+    uses: shreyasajj/ci/.github/workflows/python.yml@latest
     with:
       python-version: "3.14"
       # The Home Assistant lock (hashes), the bridge, and the integration checkout; the lock
@@ -81,8 +80,7 @@ jobs:
     permissions:
       contents: read
       actions: read
-    # moves to @latest once shreyasajj/ci releases it, before this merges
-    uses: shreyasajj/ci/.github/workflows/report.yml@feat/portable-ci-guards
+    uses: shreyasajj/ci/.github/workflows/report.yml@latest
     with:
       needs: ${{ toJSON(needs) }}
       gates: combined=100
