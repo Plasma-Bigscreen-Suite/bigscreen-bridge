@@ -3,6 +3,7 @@
 # Builds the TV image, installs the bridge from the working tree with install.sh,
 # installs and opens Couchside, and passes only when the bridge itself reports
 # Couchside running. Prints SPIKE OK on success. Run from the repository root.
+# TV_DOCKERFILE names another Dockerfile for the image (default: tv/Dockerfile here).
 set -eu
 name=bigscreen-tv-spike
 image=bigscreen-tv:test
@@ -31,7 +32,7 @@ cleanup() { docker rm -f "$name" >/dev/null 2>&1 || true; }
 trap 'status=$?; [ "$status" -eq 0 ] || dump; cleanup' EXIT
 
 step "build image"
-docker build -q -t "$image" --target tv "$here/tv"
+docker build -q -t "$image" -f "${TV_DOCKERFILE:-$here/tv/Dockerfile}" --target tv "$here/tv"
 sh "$here/build-release.sh" /opt/release >/dev/null
 
 step "start the TV"
@@ -56,6 +57,9 @@ as_tv 'busctl --user list --no-pager | grep -E "org.kde.(KWin|plasmashell) "' \
 
 step "install the bridge with install.sh"
 as_tv 'BIGSCREEN_RELEASES_API=file:///opt/release/releases sh /opt/release/install.sh --no-auto-update'
+# The image stands for a television, which runs the bridge on Python 3.12.
+as_tv '.local/share/bigscreen-bridge/venv/bin/python -c "import sys; print(sys.version); sys.exit(sys.version_info[:2] != (3, 12))"' \
+    || { echo "The bridge is not on Python 3.12" >&2; exit 1; }
 wait_for 60 "bridge Status on the session bus" \
     'busctl --user call org.bigscreen.Bridge /org/bigscreen/Bridge org.bigscreen.Bridge.Status Status'
 

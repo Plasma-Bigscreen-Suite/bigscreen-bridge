@@ -5,11 +5,12 @@
 # Ready when $XDG_RUNTIME_DIR/tv-ready exists.
 set -eu
 rm -f "$XDG_RUNTIME_DIR/tv-ready"
-# Bigscreen's own session environment. It sources /etc/profile, which is not -u clean.
-set +u
+# Bigscreen's own session environment. It sources /etc/profile, which is neither -u nor
+# -e clean on every distribution.
+set +eu
 # shellcheck disable=SC1091
 . plasma-bigscreen-common-env
-set -u
+set -eu
 export QT_QUICK_BACKEND=software LIBGL_ALWAYS_SOFTWARE=1 XDG_SESSION_TYPE=wayland \
        XDG_CURRENT_DESKTOP=KDE KDE_FULL_SESSION=true WAYLAND_DISPLAY=wayland-0
 # The runner has no GPU. KWin's virtual backend needs a render device (it crashes drawing
