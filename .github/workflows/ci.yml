@@ -39,6 +39,9 @@ jobs:
       # The Home Assistant lock (hashes), the bridge, and the integration checkout; the lock
       # pins ruff with everything else, so Dependabot updates it.
       install: sh scripts/ci-install.sh
+      # Its 270 MB of downloads are half of the install. py312 installs in 10 s, so it has no cache.
+      pip-cache: true
+      pip-cache-paths: requirements-test-ha.txt
       source: bigscreen-bridge/src/bigscreen_bridge
       unit: tests/unit
       component: tests/component
@@ -69,6 +72,8 @@ jobs:
     with:
       python-version: "3.14"
       install: sh scripts/ci-install.sh
+      pip-cache: true
+      pip-cache-paths: requirements-test-ha.txt
       source: bigscreen-bridge/src/bigscreen_bridge
       integration: tests/integration bigscreen-status/tests/test_keys.py
       # What the Bridge Status tests run in, from the layers the last run on main left.
