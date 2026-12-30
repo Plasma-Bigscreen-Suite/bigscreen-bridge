@@ -8,9 +8,9 @@
 #   tests/integration  the Home Assistant integration (checked out by scripts/ci-install.sh)
 #                      against the real bridge; with bigscreen-status/tests/test_keys.py, the
 #                      Bridge Status keys in a Plasma container.
-# `ci` runs all three on Python 3.14, which Home Assistant needs. Televisions run the bridge on
-# Python 3.12, so `py312` runs the unit and component levels again there. The required check is
-# `report / CI passed`.
+# `ci` and `integration` run them on Python 3.14, which Home Assistant needs. Televisions run the
+# bridge on Python 3.12, so `py312` runs the unit and component levels again there. The required
+# check is `report / CI passed`.
 name: CI
 
 on:
@@ -42,9 +42,7 @@ jobs:
       source: bigscreen-bridge/src/bigscreen_bridge
       unit: tests/unit
       component: tests/component
-      integration: tests/integration bigscreen-status/tests/test_keys.py
-      # One job and one install for the three that take a minute together; integration, the longest,
-      # keeps its own.
+      # One job and one install for the three that take a minute together.
       combine-levels: lint unit component
       lint: |
         ruff check: ruff check --output-format=github bigscreen-bridge tests scripts bigscreen-status/tests/test_keys.py
@@ -61,6 +59,25 @@ jobs:
         tests/integration/neon/**
       # No release job uses a cache or another job's files, and only main saves caches.
       workflow-policy: true
+
+  # The third level of `ci`, a call of its own because only this one needs the image (python.yml
+  # would build it in every job of a call).
+  integration:
+    permissions:
+      contents: read
+    uses: shreyasajj/ci/.github/workflows/python.yml@latest
+    with:
+      python-version: "3.14"
+      install: sh scripts/ci-install.sh
+      source: bigscreen-bridge/src/bigscreen_bridge
+      integration: tests/integration bigscreen-status/tests/test_keys.py
+      # What the Bridge Status tests run in, from the layers the last run on main left.
+      image-context: .
+      image-file: tests/integration/tv/Dockerfile
+      image-target: status
+      image-tag: bigscreen-status-test
+      lint: ""
+      dependency-review: false
 
   py312:
     permissions:
@@ -83,7 +100,7 @@ jobs:
       dependency-review: false
 
   report:
-    needs: [ci, py312]
+    needs: [ci, integration, py312]
     if: always()
     permissions:
       contents: read

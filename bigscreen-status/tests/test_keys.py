@@ -1,11 +1,11 @@
 """Bridge Status: every key pressed against a stand-in bridge, in a container with Plasma.
 
-Builds the `plasma` stage of tests/integration/tv and the test image in bigscreen-status/tests,
-then runs bigscreen-status/tests/run.sh in it (Qt Quick Test, offscreen, a private session bus
-per file; KDE Bigscreen UI built at the suite's pin, and hidden for the missing-module test), and
-the whole screen against the real bridge's interfaces (bridge_service.py, the bridge's source
-mounted, its runtime from requirements-tv.txt). Needs Docker. Part of the bridge's integration
-level in CI. TV_DOCKERFILE and STATUS_DOCKERFILE name other Dockerfiles for the two images.
+Runs bigscreen-status/tests/run.sh in the image of the `status` stage of
+tests/integration/tv/Dockerfile (Qt Quick Test, offscreen, a private session bus per file; KDE
+Bigscreen UI built at the suite's pin, and hidden for the missing-module test), and the whole screen
+against the real bridge's interfaces (bridge_service.py, the bridge's source mounted, its runtime
+from requirements-tv.txt). Needs Docker. CI_IMAGE names an image that is built already, as in CI's
+integration level, which this is part of; without it the stage is built here.
 """
 
 import os
@@ -27,16 +27,12 @@ FILES = (
 
 
 def image(timed):
-    base = os.environ.get("TV_DOCKERFILE", "tests/integration/tv/Dockerfile")
-    timed("build of the plasma image",
-          "build", "-q", "-f", base, "--target", "plasma", "-t", "bigscreen-plasma",
-          "tests/integration/tv")  # fmt: skip
-    # The repository is a second build context: the image installs the TV's runtime lock.
-    tests = "bigscreen-status/tests"
-    file = os.environ.get("STATUS_DOCKERFILE", f"{tests}/Dockerfile")
-    timed("build of the test image",
-          "build", "-q", "-f", file, "--build-context", "repo=.", "-t", "bigscreen-status-test",
-          tests)  # fmt: skip
+    """The name of the tests' image, built here unless the job did."""
+    if ready := os.environ.get("CI_IMAGE"):
+        return ready
+    file, name = "tests/integration/tv/Dockerfile", "bigscreen-status-test"
+    timed("the build of the image", "build", "-q", "-f", file, "--target", "status", "-t", name, ".")
+    return name
 
 
 def docker(*args, timeout=1500):
@@ -57,13 +53,12 @@ def test_every_bridge_status_key_works_against_a_stand_in_bridge(capfd):
             print("".join(line for line in output.splitlines(True) if line.startswith("ok ")), end="")
         return output
 
-    image(timed)
     output = timed(
         "the tests' container",
         "run", "--rm",
         "-v", f"{ROOT / 'bigscreen-status'}:/status:ro",
         "-v", f"{ROOT / 'bigscreen-bridge/src'}:/bridge-src:ro",
-        "bigscreen-status-test",
+        image(timed),
     )  # fmt: skip
     for name in FILES:
         assert f"ok   {name}" in output, output

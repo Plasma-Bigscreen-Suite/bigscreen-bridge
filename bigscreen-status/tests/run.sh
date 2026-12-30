@@ -9,7 +9,8 @@
 # then the self-test (`qml6 main.qml -- --self-test`): 0 with the library, 1 without; and --shot.
 # A file passes only if every one of its test functions ran and passed.
 # Needs qmltestrunner, qml6, Plasma's QML modules, KDE Bigscreen UI (org.kde.bigscreen.ui:
-# installed with Qt, or on QML_IMPORT_PATH, which is passed on) and python3-dbus-next (see Dockerfile).
+# installed with Qt, or on QML_IMPORT_PATH, which is passed on) and python3-dbus-next
+# (see tests/integration/tv/Dockerfile).
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 export QT_QPA_PLATFORM=offscreen QML_XHR_ALLOW_FILE_READ=1 QT_QUICK_BACKEND=software
