@@ -10,6 +10,7 @@ level in CI. TV_DOCKERFILE and STATUS_DOCKERFILE name other Dockerfiles for the 
 
 import os
 import subprocess
+import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -25,13 +26,17 @@ FILES = (
 )
 
 
-def image():
+def image(timed):
     base = os.environ.get("TV_DOCKERFILE", "tests/integration/tv/Dockerfile")
-    docker("build", "-q", "-f", base, "--target", "plasma", "-t", "bigscreen-plasma", "tests/integration/tv")
+    timed("build of the plasma image",
+          "build", "-q", "-f", base, "--target", "plasma", "-t", "bigscreen-plasma",
+          "tests/integration/tv")  # fmt: skip
     # The repository is a second build context: the image installs the TV's runtime lock.
     tests = "bigscreen-status/tests"
     file = os.environ.get("STATUS_DOCKERFILE", f"{tests}/Dockerfile")
-    docker("build", "-q", "-f", file, "--build-context", "repo=.", "-t", "bigscreen-status-test", tests)
+    timed("build of the test image",
+          "build", "-q", "-f", file, "--build-context", "repo=.", "-t", "bigscreen-status-test",
+          tests)  # fmt: skip
 
 
 def docker(*args, timeout=1500):
@@ -42,9 +47,19 @@ def docker(*args, timeout=1500):
     return result.stdout
 
 
-def test_every_bridge_status_key_works_against_a_stand_in_bridge():
-    image()
-    output = docker(
+def test_every_bridge_status_key_works_against_a_stand_in_bridge(capfd):
+    def timed(what, *args):
+        """docker(), with its duration in the log, where pytest hides the rest of a passing test."""
+        started = time.monotonic()
+        output = docker(*args)
+        with capfd.disabled():
+            print(f"\nBridge Status: {what} took {time.monotonic() - started:.0f} s")
+            print("".join(line for line in output.splitlines(True) if line.startswith("ok ")), end="")
+        return output
+
+    image(timed)
+    output = timed(
+        "the tests' container",
         "run", "--rm",
         "-v", f"{ROOT / 'bigscreen-status'}:/status:ro",
         "-v", f"{ROOT / 'bigscreen-bridge/src'}:/bridge-src:ro",

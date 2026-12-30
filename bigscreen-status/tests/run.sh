@@ -40,7 +40,7 @@ with() {
 }
 
 run() { # test file, stand-in: live | no-status | none | bridge, QML_IMPORT_PATH ("" to keep it)
-    file=$1 mode=$2 imports=${3:-}
+    file=$1 mode=$2 imports=${3:-} began=$(date +%s)
     : > "$calls"
     rm -f "$calls.ready"
     expected=$(( $(grep -c 'function test_' "$here/$file") + 2 ))   # plus initTestCase/cleanupTestCase
@@ -76,7 +76,7 @@ run() { # test file, stand-in: live | no-status | none | bridge, QML_IMPORT_PATH
     echo "$out" | grep -E '^(PASS|FAIL|SKIP|XFAIL|QWARN|Totals)|^   ' || true
     passed=$(echo "$out" | sed -n 's/^Totals: \([0-9]*\) passed, \([0-9]*\) failed.*/\1 \2/p' | tail -n 1)
     if [ "${passed% *}" = "$expected" ] && [ "${passed#* }" = 0 ]; then
-        echo "ok   $file ($expected)"
+        echo "ok   $file ($expected, $(($(date +%s) - began)) s)"
     else
         echo "FAIL $file: expected $expected passed, got '${passed:-no totals}'"
         echo "$out" | tail -n 40
