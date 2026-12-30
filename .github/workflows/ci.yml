@@ -41,6 +41,9 @@ jobs:
       unit: tests/unit
       component: tests/component
       integration: tests/integration bigscreen-status/tests/test_keys.py
+      # One job and one install for the three that take a minute together; integration, the longest,
+      # keeps its own.
+      combine-levels: lint unit component
       lint: |
         ruff check: ruff check --output-format=github bigscreen-bridge tests scripts bigscreen-status/tests/test_keys.py
         ruff format: ruff format --check bigscreen-bridge tests scripts bigscreen-status/tests/test_keys.py
@@ -71,6 +74,7 @@ jobs:
       source: bigscreen-bridge/src/bigscreen_bridge
       unit: tests/unit
       component: tests/component
+      combine-levels: unit component
       lint: ""
       dependency-review: false
 
