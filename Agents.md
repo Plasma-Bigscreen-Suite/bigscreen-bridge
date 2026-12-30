@@ -176,6 +176,10 @@ released.
 - Never mention Claude, Claude Code or Anthropic in commits, pull requests, code or docs. Do not add
   `Co-Authored-By` lines or "Generated with" lines.
 - Third-party actions are pinned to a full commit SHA and run on node24.
+- No required check, version proposal or release build may need the KDE neon archive, which can be
+  down: the containers are Fedora. Only `.github/workflows/neon-live.yml` and
+  `tests/integration/neon/` may name it (`forbid-hosts` in
+  `ci.yml`, checked by lint).
 - Every dependency CI installs is pinned, indirect ones included: lock files (`package-lock.json`,
   pip-compile output with hashes, Gradle versions), never a bare `pip install <name>` or a `>=`
   range at install time. New releases arrive only through Dependabot, after its 7-day cooldown.

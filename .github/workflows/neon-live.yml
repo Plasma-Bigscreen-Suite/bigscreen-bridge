@@ -1,0 +1,73 @@
+# The television's own distribution: the headless Bigscreen TV and the Bridge Status tests again,
+# in images built from the live KDE neon archive (tests/integration/neon). Reports only: it
+# must never be required or run on pull requests, because that archive can be down for days. It is the
+# only thing that may use the archive (`forbid-hosts` in ci.yml). A red run says which it was:
+# the archive did not answer, its packages did not install, or a test failed on neon.
+name: Live neon
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "0 5 * * *"
+
+permissions: {}
+
+jobs:
+  neon:
+    name: Headless Bigscreen TV on KDE neon
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    env:
+      TV_DOCKERFILE: tests/integration/neon/Dockerfile
+      STATUS_DOCKERFILE: tests/integration/neon/status.Dockerfile
+    steps:
+      - name: Archive
+        id: archive
+        run: |
+          for url in https://archive.neon.kde.org/public.key http://archive.neon.kde.org/user/dists/noble/InRelease; do
+            if ! curl -fsSL --retry 3 --retry-all-errors --connect-timeout 30 --max-time 120 -o /dev/null "$url"; then
+              echo "::error title=KDE neon archive unreachable::$url did not answer; nothing was tested on neon"
+              echo "**KDE neon archive unreachable:** \`$url\` did not answer. Nothing was built or tested on neon; this is an outage of the archive, not a failed test." >> "$GITHUB_STEP_SUMMARY"
+              exit 1
+            fi
+          done
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Images from the neon archive
+        id: images
+        run: |
+          docker build -f "$TV_DOCKERFILE" --target plasma -t bigscreen-plasma tests/integration/tv
+          docker build -f "$TV_DOCKERFILE" --target tv -t bigscreen-tv:test tests/integration/tv
+          docker build -f "$STATUS_DOCKERFILE" --build-context repo=. -t bigscreen-status-test bigscreen-status/tests
+      - name: Set up Python
+        uses: shreyasajj/ci/actions/python-setup@latest
+        with:
+          python-version: "3.12"
+          install: python -m pip install -r requirements-test.txt
+      - name: Bridge Status tests
+        run: python -m pytest bigscreen-status/tests/test_keys.py
+      - name: Virtual GPU devices for KWin
+        if: ${{ !cancelled() && steps.images.outcome == 'success' }}
+        run: |
+          sudo modprobe vgem || sudo apt-get install -y "linux-modules-extra-$(uname -r)" && sudo modprobe vgem || true
+          sudo modprobe vkms || true
+          sudo chmod a+rw /dev/dri/* || true
+      - name: TV container, bridge and Couchside
+        if: ${{ !cancelled() && steps.images.outcome == 'success' }}
+        run: sh tests/integration/spike.sh
+      - name: What failed
+        if: ${{ failure() && steps.archive.outcome == 'success' }}
+        env:
+          IMAGES: ${{ steps.images.outcome }}
+        run: |
+          if [ "$IMAGES" = success ]; then
+            what="Tests failed on KDE neon: the archive answered and the images were built"
+          else
+            what="The images could not be built from KDE neon: the archive answered, but its packages did not install"
+          fi
+          echo "::error title=Live neon::$what"
+          echo "**$what.**" >> "$GITHUB_STEP_SUMMARY"

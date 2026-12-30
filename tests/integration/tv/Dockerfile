@@ -1,32 +1,31 @@
-# A Plasma Bigscreen "TV" for integration tests: KDE neon packages on Ubuntu 24.04,
+# A Plasma Bigscreen "TV" for integration tests: Fedora's own Plasma Bigscreen packages,
 # systemd as PID 1 and a lingering user `tv` whose session is a headless KWin
 # (`--virtual`, software rendering) running the Bigscreen shell.
 # Run privileged: docker run --privileged --cgroupns=host -v /sys/fs/cgroup:/sys/fs/cgroup:rw
+# neon-live.yml builds the same image from the live KDE neon archive.
 
-# `plasma`: the KDE neon desktop libraries and shell, shared with the status-screen tests.
-FROM ubuntu:24.04 AS plasma
-ARG DEBIAN_FRONTEND=noninteractive
-# The neon archive is often slow from runners: retry downloads rather than fail the build.
-RUN echo 'Acquire::Retries "5"; Acquire::http::Timeout "60";' > /etc/apt/apt.conf.d/80retries \
- && apt-get update && apt-get install -y --no-install-recommends ca-certificates curl gnupg \
- && curl -fsSL --retry 5 --retry-all-errors --connect-timeout 30 -o /tmp/neon.key https://archive.neon.kde.org/public.key \
- && gpg --dearmor -o /usr/share/keyrings/neon.gpg /tmp/neon.key && rm /tmp/neon.key \
- && echo "deb [signed-by=/usr/share/keyrings/neon.gpg] http://archive.neon.kde.org/user noble main" \
-      > /etc/apt/sources.list.d/neon.list \
- && apt-get update && apt-get install -y --no-install-recommends \
-      dbus dbus-user-session kwin-wayland plasma-workspace plasma-bigscreen xwayland \
-      libgl1-mesa-dri libegl-mesa0 fonts-noto-core breeze breeze-icon-theme qml6-module-qtquick-controls \
- && rm -rf /var/lib/apt/lists/*
+# `plasma`: the desktop libraries and shell, shared with the status-screen tests.
+FROM fedora:45@sha256:a7d72ba2745b100a3351087472e5ee7b2450af7cf331e7673007e3817612839c AS plasma
+RUN dnf -y -q install --setopt=install_weak_deps=False \
+      dbus dbus-daemon kwin plasma-workspace plasma-bigscreen xorg-x11-server-Xwayland \
+      mesa-dri-drivers mesa-libEGL libglvnd-gles google-noto-sans-fonts plasma-breeze breeze-icon-theme \
+      qt6-qtdeclarative \
+ && dnf -q clean all
 
-# `tv`: systemd, audio, Flatpak, and what install.sh needs.
+# `tv`: systemd, audio, Flatpak, and what install.sh needs. `python3` is Python 3.12, the
+# television's, for everything that looks it up on PATH (install.sh builds the bridge's venv
+# with it); Fedora's own tools name /usr/bin/python3.
 FROM plasma AS tv
-ARG DEBIAN_FRONTEND=noninteractive
-RUN apt-get update && apt-get install -y --no-install-recommends \
-      systemd systemd-sysv pipewire pipewire-pulse wireplumber flatpak bubblewrap \
-      xdg-desktop-portal xdg-desktop-portal-kde python3 python3-venv jq \
- && rm -rf /var/lib/apt/lists/* \
- && systemctl mask getty@tty1.service systemd-networkd-wait-online.service
-RUN userdel -r ubuntu 2>/dev/null; useradd -m -u 1000 -s /bin/bash tv \
+RUN dnf -y -q install --setopt=install_weak_deps=False \
+      systemd systemd-pam authselect pipewire pipewire-pulseaudio wireplumber flatpak bubblewrap \
+      xdg-desktop-portal xdg-desktop-portal-kde python3.12 jq curl tar \
+ && dnf -q clean all \
+ && ln -s /usr/bin/python3.12 /usr/local/bin/python3 \
+ && systemctl mask getty@tty1.service
+# The container's PAM files are bare; an installed Fedora has authselect's `local` profile, whose
+# pam_systemd gives the user's systemd its XDG_RUNTIME_DIR.
+RUN authselect select local --force && grep -q pam_systemd /etc/pam.d/system-auth
+RUN useradd -m -u 1000 -s /bin/bash tv \
  && (getent group render >/dev/null || groupadd -r render) && usermod -aG video,render tv \
  && mkdir -p /var/lib/systemd/linger && touch /var/lib/systemd/linger/tv
 COPY session.sh /usr/local/bin/tv-session

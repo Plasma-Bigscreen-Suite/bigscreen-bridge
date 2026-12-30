@@ -5,9 +5,10 @@ then runs bigscreen-status/tests/run.sh in it (Qt Quick Test, offscreen, a priva
 per file; KDE Bigscreen UI built at the suite's pin, and hidden for the missing-module test), and
 the whole screen against the real bridge's interfaces (bridge_service.py, the bridge's source
 mounted, its runtime from requirements-tv.txt). Needs Docker. Part of the bridge's integration
-level in CI.
+level in CI. TV_DOCKERFILE and STATUS_DOCKERFILE name other Dockerfiles for the two images.
 """
 
+import os
 import subprocess
 from pathlib import Path
 
@@ -25,10 +26,12 @@ FILES = (
 
 
 def image():
-    docker("build", "-q", "--target", "plasma", "-t", "bigscreen-plasma", "tests/integration/tv")
+    base = os.environ.get("TV_DOCKERFILE", "tests/integration/tv/Dockerfile")
+    docker("build", "-q", "-f", base, "--target", "plasma", "-t", "bigscreen-plasma", "tests/integration/tv")
     # The repository is a second build context: the image installs the TV's runtime lock.
     tests = "bigscreen-status/tests"
-    docker("build", "-q", "--build-context", "repo=.", "-t", "bigscreen-status-test", tests)
+    file = os.environ.get("STATUS_DOCKERFILE", f"{tests}/Dockerfile")
+    docker("build", "-q", "-f", file, "--build-context", "repo=.", "-t", "bigscreen-status-test", tests)
 
 
 def docker(*args, timeout=1500):
