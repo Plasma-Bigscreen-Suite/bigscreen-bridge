@@ -9,8 +9,8 @@
 #                      against the real bridge; with bigscreen-status/tests/test_keys.py, the
 #                      Bridge Status keys in a Plasma container.
 # `ci` and `integration` run them on Python 3.14, which Home Assistant needs. Televisions run the
-# bridge on Python 3.12, so `py312` runs the unit and component levels again there. The required
-# check is `report / CI passed`.
+# bridge on Python 3.12, and Fedora 45 brings Python 3.15, so `py312` and `py315` run the unit and
+# component levels again there. The required check is `report / CI passed`.
 name: CI
 
 on:
@@ -111,8 +111,26 @@ jobs:
       lint: ""
       dependency-review: false
 
+  # The newest Python a television may have (Fedora 45), from the same locks as py312.
+  py315:
+    permissions:
+      contents: read
+    uses: shreyasajj/ci/.github/workflows/python.yml@latest
+    with:
+      name: py315
+      python-version: "3.15"
+      install: >-
+        pip install --require-hashes --only-binary :all: -r requirements-tv.txt
+        && pip install -r requirements-test.txt && pip install --no-deps -e .
+      source: bigscreen-bridge/src/bigscreen_bridge
+      unit: tests/unit
+      component: tests/component
+      combine-levels: unit component
+      lint: ""
+      dependency-review: false
+
   report:
-    needs: [ci, integration, py312]
+    needs: [ci, integration, py312, py315]
     if: always()
     permissions:
       contents: read
