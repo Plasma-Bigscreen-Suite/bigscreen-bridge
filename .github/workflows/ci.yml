@@ -1,16 +1,19 @@
 # CI on every push and pull request (shreyasajj/ci); every push to main that passes CI is
 # released as vX.Y.Z with bigscreen-bridge-X.Y.Z.tar.gz, install.sh and SHA256SUMS attached.
 #
-# Three test levels, each in its own directory, all through the shared python.yml:
+# Three test levels, all through the shared python.yml (tests/upgrade is part of the integration
+# level, on the Pythons televisions have):
 #   tests/unit         pure logic;
 #   tests/component    one part of the bridge against stand-ins (session bus, HTTP, sockets),
 #                      and the installer (tests/test_install.sh, run by test_installer.py);
+#   tests/upgrade      the installed bridge updating itself from the last dbus-next release, and
+#                      going back after a failed update: real virtual environments, pip and session bus;
 #   tests/integration  the Home Assistant integration (checked out by scripts/ci-install.sh)
 #                      against the real bridge; with bigscreen-status/tests/test_keys.py, the
 #                      Bridge Status keys in a Plasma container.
 # `ci` and `integration` run them on Python 3.14, which Home Assistant needs. Televisions run the
 # bridge on Python 3.12, and Fedora 45 brings Python 3.15, so `py312` and `py315` run the unit and
-# component levels again there. The required check is `report / CI passed`.
+# component levels again there, and tests/upgrade. The required check is `report / CI passed`.
 name: CI
 
 on:
@@ -107,7 +110,8 @@ jobs:
       source: bigscreen-bridge/src/bigscreen_bridge
       unit: tests/unit
       component: tests/component
-      combine-levels: unit component
+      integration: tests/upgrade
+      combine-levels: unit component integration
       lint: ""
       dependency-review: false
 
@@ -125,7 +129,8 @@ jobs:
       source: bigscreen-bridge/src/bigscreen_bridge
       unit: tests/unit
       component: tests/component
-      combine-levels: unit component
+      integration: tests/upgrade
+      combine-levels: unit component integration
       lint: ""
       dependency-review: false
 
