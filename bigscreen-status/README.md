@@ -122,7 +122,7 @@ for KWin, MPRIS, GitHub and systemctl), and the self-test with and without the l
 `qmltestrunner`, `qml6`, Plasma's QML modules, Bigscreen UI (installed with Qt, or on
 `QML_IMPORT_PATH`, which it passes on), `python3-dbus-next`, and for the real bridge a Python
 with the bridge's dependencies (`BRIDGE_PYTHON`, default `python3`). `pytest
-bigscreen-status/tests/test_keys.py` runs it in a KDE neon container (`tests/Dockerfile`) where
+bigscreen-status/tests/test_keys.py` runs it in a Fedora container (`tests/Dockerfile`) where
 `tests/build-bigscreen-ui.sh` builds Bigscreen UI at the pinned commit and the bridge's runtime
 comes from `requirements-tv.txt`; CI runs that in the bridge's integration level.
 

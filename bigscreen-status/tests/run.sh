@@ -23,10 +23,14 @@ export HOME="$sandbox/home" XDG_CONFIG_HOME="$sandbox/config" XDG_DATA_HOME="$sa
 unset WAYLAND_DISPLAY DISPLAY DBUS_SESSION_BUS_ADDRESS
 calls=/tmp/bigscreen-status-calls
 mkdir -p /tmp/bigscreen-status-shots   # tst_update.qml saves a picture of each Update state here
-runner=$(command -v qmltestrunner6 || command -v qmltestrunner || echo /usr/lib/qt6/bin/qmltestrunner)
-qml=$(command -v qml6 || echo /usr/lib/qt6/bin/qml)
+# Qt 6's tools have other names and folders on every distribution: ask Qt itself where they are.
+qtpaths=$(command -v qtpaths6 || command -v qtpaths-qt6 || echo qtpaths6)
+qtbin=$("$qtpaths" --query QT_INSTALL_BINS 2>/dev/null || echo /usr/lib/qt6/bin)
+runner=$(command -v qmltestrunner6 || command -v qmltestrunner-qt6 || command -v "$qtbin/qmltestrunner" \
+    || command -v qmltestrunner || echo "$qtbin/qmltestrunner")
+qml=$(command -v qml6 || command -v qml-qt6 || echo "$qtbin/qml")
 # An org.kde.bigscreen.ui without types, ahead of the real one wherever that is installed.
-echo "$(QT_QPA_PLATFORM=offscreen "$qml" --version 2>&1 | head -n 1); Qt's QML: $(qtpaths6 --query QT_INSTALL_QML 2>/dev/null || echo unknown)${QML_IMPORT_PATH:+; QML_IMPORT_PATH=$QML_IMPORT_PATH}"
+echo "$(QT_QPA_PLATFORM=offscreen "$qml" --version 2>&1 | head -n 1); Qt's QML: $("$qtpaths" --query QT_INSTALL_QML 2>/dev/null || echo unknown)${QML_IMPORT_PATH:+; QML_IMPORT_PATH=$QML_IMPORT_PATH}"
 shadow="$here/qml-shadow${QML_IMPORT_PATH:+:$QML_IMPORT_PATH}"
 status=0
 

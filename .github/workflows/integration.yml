@@ -1,7 +1,7 @@
 name: Integration
 
-# The real system in Docker: a headless Plasma Bigscreen TV with real Flatpak apps and
-# the bridge. Reports only; never a required check.
+# The real system in Docker: a headless Plasma Bigscreen TV (Fedora) with real Flatpak
+# apps and the bridge; neon-live.yml does the same on KDE neon. Reports only; never a required check.
 on:
   workflow_dispatch:
   schedule:
