@@ -9,7 +9,7 @@ import pytest
 from aiohttp import web
 from bigscreen_bridge.adapters import BridgeError
 from bigscreen_bridge.lights import Lights, systemd_state
-from dbus_next import MessageType, Variant
+from dbus_fast import MessageType, Variant
 from test_lights import answer, lights  # noqa: F401  (the fixture)
 
 

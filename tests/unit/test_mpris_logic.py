@@ -5,7 +5,7 @@ import json
 import pytest
 from bigscreen_bridge import runtime_io
 from bigscreen_bridge.mpris import media_state
-from dbus_next import Variant
+from dbus_fast import Variant
 
 
 def test_unwrap_nested_variants():

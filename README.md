@@ -161,8 +161,9 @@ uv pip compile --python-version 3.14.2 --python-platform x86_64-manylinux_2_28 -
 The TV installs only `requirements-tv.txt`: the bridge's runtime dependencies (with MQTT)
 and setuptools, at the versions `requirements-test.txt` pins, with their hashes.
 `scripts/install-tv.sh` installs it with `--require-hashes`, then the bridge with `--no-deps`,
-so a fresh install and every automatic update get exactly what CI tested; a download whose
-hash is not in the lock fails the install and the previous venv stays in use. The lock ships
+so a fresh install and every automatic update get exactly what CI tested, on Python 3.12 and on
+3.15; a download whose hash is not in the lock, or a version this Python cannot load, fails the
+install and the previous venv stays in use. The lock ships
 inside the release archive. `tests/unit/test_runtime_lock.py` fails when it no longer matches
 `pyproject.toml` or `requirements-test.txt`; Dependabot does not regenerate it, so after any
 change to those (or to `requirements-tv.in`) run, after the commands above:
@@ -355,7 +356,8 @@ suite's pinned commit inside its container ([bigscreen-status/README.md](bigscre
 CI runs every level through the shared `python.yml`: jobs `ci` (unit, component) and
 `integration` on Python 3.14 (`scripts/ci-install.sh` installs the lock and checks out the
 integration: a same-named branch, else the one in `.github/ha-integration-ref`, else `main`)
-and job `py312` on the TV's Python 3.12 (unit, component). It requires 100% combined line
+and jobs `py312` on the TV's Python 3.12 and `py315` on Python 3.15 (unit, component and
+`tests/upgrade`, which installs v0.16.0 and updates it, fetching both from GitHub and PyPI). It requires 100% combined line
 coverage of `bigscreen-bridge/src/bigscreen_bridge` over the three levels.
 
 HA contract tests use Home Assistant 2026.11.2, which needs Python 3.14.2 or later

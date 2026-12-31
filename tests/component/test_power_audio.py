@@ -4,7 +4,7 @@ import pytest
 from bigscreen_bridge.adapters import BridgeError
 from bigscreen_bridge.audio import AudioManager
 from bigscreen_bridge.power import PowerManager
-from dbus_next import MessageType, Variant
+from dbus_fast import MessageType, Variant
 
 
 class Bus:

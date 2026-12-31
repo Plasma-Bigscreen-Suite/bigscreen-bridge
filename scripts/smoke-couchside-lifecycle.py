@@ -11,7 +11,7 @@ from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
 
 from aiohttp import ClientSession
-from dbus_next.aio import MessageBus
+from dbus_fast.aio import MessageBus
 
 ipc_spec = spec_from_file_location("smoke_couchside_ipc", Path(__file__).with_name("smoke-couchside.py"))
 ipc = module_from_spec(ipc_spec)

@@ -120,8 +120,8 @@ screen against the real bridge (`tests/qml-integration`: `tests/bridge_service.p
 bridge's own Status, Pairing and Control interfaces and its `/pair` endpoint, with stand-ins only
 for KWin, MPRIS, GitHub and systemctl), and the self-test with and without the library. It needs
 `qmltestrunner`, `qml6`, Plasma's QML modules, Bigscreen UI (installed with Qt, or on
-`QML_IMPORT_PATH`, which it passes on), `python3-dbus-next`, and for the real bridge a Python
-with the bridge's dependencies (`BRIDGE_PYTHON`, default `python3`). `pytest
+`QML_IMPORT_PATH`, which it passes on), and for both bridges a Python with the bridge's
+dependencies (`BRIDGE_PYTHON`, default `python3`). `pytest
 bigscreen-status/tests/test_keys.py` runs it in a Fedora container (the `status` stage of `tests/integration/tv/Dockerfile`) where
 `tests/build-bigscreen-ui.sh` builds Bigscreen UI at the pinned commit and the bridge's runtime
 comes from `requirements-tv.txt`; CI runs that in the bridge's integration level.

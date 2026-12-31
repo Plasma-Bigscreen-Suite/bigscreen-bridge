@@ -4,7 +4,7 @@ import asyncio
 import hashlib
 import json
 
-from dbus_next import MessageType
+from dbus_fast import MessageType
 
 from .adapters import BridgeError
 from .audio import identify_app

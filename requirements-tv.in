@@ -4,6 +4,6 @@
 # Locked with hashes, at the versions CI tests from requirements-test.txt, in requirements-tv.txt;
 # see the README.
 aiohttp>=3.11,<4
-dbus-next==0.2.3
+dbus-fast==5.2.0
 aiomqtt>=2.3,<3
 setuptools>=68

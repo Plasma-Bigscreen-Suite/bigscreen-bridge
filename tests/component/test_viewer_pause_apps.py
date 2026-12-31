@@ -12,9 +12,9 @@ from bigscreen_bridge import flimmer, stremio
 from bigscreen_bridge.adapters import BridgeError
 from bigscreen_bridge.mpris import ROOT, MprisRegistry
 from bigscreen_bridge.sessions import SessionController
-from component_peers import close, until
-from dbus_next.aio import MessageBus
-from dbus_next.service import ServiceInterface, method, signal
+from component_peers import close, hang, until
+from dbus_fast.aio import MessageBus
+from dbus_fast.service import ServiceInterface, method, signal
 from test_viewer_pause import MPRIS_PATH, HookFilm, MprisFilm, MprisRoot, beginning
 
 ALL = pytest.mark.parametrize("how", ["begin", "guard", "release"])
@@ -94,16 +94,15 @@ async def test_stremio_tv_paused_by_the_viewer_before_the_call_stays_paused(stre
 @pytest.mark.parametrize("hangs", [False, True])
 async def test_stremio_tv_played_and_paused_again_stays_paused(stremio_tv, bus, hangs):
     sessions, film = stremio_tv
-    loop = asyncio.get_running_loop()
     interruption = await sessions.begin("glance", "camera")
     await asyncio.sleep(0.05)
     if hangs:
-        loop.remove_reader(bus._fd)
+        resume = hang(bus)
     film.change("playing")
     film.change("paused")
     await asyncio.sleep(0.05)
     if hangs:
-        loop.add_reader(bus._fd, bus._message_reader)
+        resume()
         await asyncio.sleep(0.05)
     await sessions.end(interruption)
     assert film.calls == ["pause"]

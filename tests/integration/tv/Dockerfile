@@ -14,8 +14,9 @@ RUN dnf -y -q install --setopt=install_weak_deps=False \
  && dnf -q clean all
 
 # `status`: the Bridge Status key tests (bigscreen-status/tests): Qt Quick Test, KDE Bigscreen UI
-# built at the suite's pinned commit, and the bridge's runtime from the TV's hashed lock on the TV's
-# Python 3.12, for the stand-in bridge and the test against the real one (its source is mounted):
+# built at the suite's pinned commit, and the bridge's runtime from the TV's hashed lock, for the
+# stand-in bridge and the test against the real one (its source is mounted): on the TV's Python 3.12,
+# and on Fedora's own python3 (3.15) with -e BRIDGE_PYTHON=/opt/bridge-fedora/bin/python:
 #   docker build -f tests/integration/tv/Dockerfile --target status -t bigscreen-status-test .
 #   docker run --rm -v "$PWD/bigscreen-status:/status:ro" \
 #       -v "$PWD/bigscreen-bridge/src:/bridge-src:ro" bigscreen-status-test
@@ -23,7 +24,7 @@ RUN dnf -y -q install --setopt=install_weak_deps=False \
 # same `qt-tests` layer, so that both have the same Qt when CI loads that layer from its cache.
 FROM plasma AS qt-tests
 RUN dnf -y -q install --setopt=install_weak_deps=False \
-      qt6-qtdeclarative-devel dbus-daemon python3.12 \
+      qt6-qtdeclarative-devel dbus-daemon python3 python3.12 \
  && dnf -q clean all
 
 FROM qt-tests AS bigscreen-ui
@@ -38,6 +39,8 @@ FROM qt-tests AS status
 COPY requirements-tv.txt /tmp/requirements-tv.txt
 RUN python3.12 -m venv /opt/bridge \
  && /opt/bridge/bin/pip install --quiet --require-hashes --only-binary :all: -r /tmp/requirements-tv.txt \
+ && /usr/bin/python3 -m venv /opt/bridge-fedora \
+ && /opt/bridge-fedora/bin/pip install --quiet --require-hashes --only-binary :all: -r /tmp/requirements-tv.txt \
  && useradd -m tester
 COPY --from=bigscreen-ui /built/usr /usr
 ENV BRIDGE_PYTHON=/opt/bridge/bin/python BRIDGE_SRC=/bridge-src PATH=/opt/bridge/bin:$PATH

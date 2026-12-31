@@ -35,6 +35,7 @@ chmod +x "$work/bin/"*
 export PATH="$work/bin:$PATH"
 
 fail() { echo "FAIL: $*"; exit 1; }
+sum_of() { "$real_python" -c 'import hashlib, sys; print(hashlib.sha256(open(sys.argv[1], "rb").read()).hexdigest())' "$1"; }
 share="$HOME/.local/share/bigscreen-bridge"
 config="$HOME/.config/bigscreen-bridge/config.json"
 version=$(sed -n 's/^version = "\(.*\)"$/\1/p' pyproject.toml | head -n 1)
@@ -137,8 +138,7 @@ with zipfile.ZipFile(sys.argv[1], "w") as wheel:
         wheel.writestr(name, data)
     wheel.writestr(f"{info}/RECORD", record + f"{info}/RECORD,,\n")
 WHEEL
-good=$(sha256sum "$wheels/tinydep-1.0-py3-none-any.whl" 2>/dev/null || shasum -a 256 "$wheels/tinydep-1.0-py3-none-any.whl")
-good=${good%% *}
+good=$(sum_of "$wheels/tinydep-1.0-py3-none-any.whl")
 tar -cf - --exclude ./.git --exclude ./.venv --exclude ./.superpowers . | tar -xf - -C "$tampered"
 for hash in 0000000000000000000000000000000000000000000000000000000000000000 "$good"; do
     printf 'tinydep==1.0 \\\n    --hash=sha256:%s\n' "$hash" > "$tampered/requirements-tv.txt"
@@ -183,20 +183,50 @@ cat > "$work/bin/systemd-run" <<'EOF'
 for a in "$@"; do echo "systemd-run-arg $a" >> "$LOG"; done
 EOF
 chmod +x "$work/bin/systemd-run"
+# No QML runner of the machine's own: only tools this test puts there, and what the scripts need.
+mkdir "$work/tools"
+for tool in sh dirname readlink systemctl systemd-run; do ln -s "$(command -v "$tool")" "$work/tools/$tool"; done
+status_screen() { PATH="$work/runner:$work/tools" sh "$HOME/.local/share/bigscreen-status/run.sh" "$@"; }
+runner() { # NAME...: the only QML runners there are
+    rm -rf "$work/runner"; mkdir "$work/runner"
+    for name in "$@"; do printf '#!/bin/sh\n' > "$work/runner/$name"; chmod +x "$work/runner/$name"; done
+}
+runner qml6
 private="$HOME/.local/share/bigscreen-suite/bigscreen-ui/lib/x86_64-linux-gnu/qml"
 : > "$LOG"
-sh "$HOME/.local/share/bigscreen-status/run.sh" --fixtures healthy
+status_screen --fixtures healthy
 grep -qx "systemd-run-arg --setenv=QML_IMPORT_PATH=$private" "$LOG" || { cat "$LOG"; fail "run.sh did not pass the private build"; }
 grep -qx "systemd-run-arg --setenv=QML_XHR_ALLOW_FILE_READ=1" "$LOG" || fail "run.sh lost the file-read switch"
 grep -qx "systemd-run-arg --fixtures" "$LOG" || fail "run.sh lost its arguments"
 : > "$LOG"
-QML_IMPORT_PATH=/opt/qml sh "$HOME/.local/share/bigscreen-status/run.sh"
+(export QML_IMPORT_PATH=/opt/qml; status_screen)
 grep -qx "systemd-run-arg --setenv=QML_IMPORT_PATH=$private:/opt/qml" "$LOG" || { cat "$LOG"; fail "run.sh dropped QML_IMPORT_PATH"; }
 rm -rf "$HOME/.local/share/bigscreen-suite"
 : > "$LOG"
-sh "$HOME/.local/share/bigscreen-status/run.sh"
+status_screen
 ! grep -q "QML_IMPORT_PATH" "$LOG" || { cat "$LOG"; fail "run.sh set QML_IMPORT_PATH without a private build"; }
-grep -q "systemd-run-arg qml6" "$LOG" || fail "run.sh did not start qml6"
+grep -qx "systemd-run-arg qml6" "$LOG" || fail "run.sh did not start qml6"
+
+# The runner is found by looking for it: qml-qt6 is its other name, and where neither is on PATH
+# Qt says where its programs are.
+: > "$LOG"
+runner qml-qt6
+status_screen --fixtures
+grep -qx "systemd-run-arg qml-qt6" "$LOG" || { cat "$LOG"; fail "run.sh did not start qml-qt6"; }
+: > "$LOG"
+runner qtpaths-qt6
+mkdir "$work/qt-bin"
+printf '#!/bin/sh\n[ "$*" = "--query QT_INSTALL_BINS" ] && echo "%s"\n' "$work/qt-bin" > "$work/runner/qtpaths-qt6"
+printf '#!/bin/sh\n' > "$work/qt-bin/qml"
+chmod +x "$work/qt-bin/qml"
+status_screen
+grep -qx "systemd-run-arg $work/qt-bin/qml" "$LOG" || { cat "$LOG"; fail "run.sh did not ask Qt for its runner"; }
+# Without one it says so and leaves a running screen alone.
+: > "$LOG"
+runner
+if status_screen > "$work/out.log" 2>&1; then fail "run.sh succeeded without a QML runner"; fi
+grep -q "qml6 or qml-qt6" "$work/out.log" || { cat "$work/out.log"; fail "run.sh did not name the missing runner"; }
+[ ! -s "$LOG" ] || { cat "$LOG"; fail "run.sh touched the running screen without a QML runner"; }
 
 echo "install-tv.sh: all checks passed"
 
@@ -210,13 +240,20 @@ tar -cf - --exclude ./.git --exclude ./.venv --exclude ./.superpowers . \
     | tar -xf - -C "$fake/stage/bigscreen-bridge-9.9.9"
 sed -i.bak 's/^version = ".*"$/version = "9.9.9"/' "$fake/stage/bigscreen-bridge-9.9.9/pyproject.toml"
 tar -czf "$fake/bigscreen-bridge-9.9.9.tar.gz" -C "$fake/stage" bigscreen-bridge-9.9.9
-(cd "$fake" && sha256sum bigscreen-bridge-9.9.9.tar.gz > SHA256SUMS)
+echo "$(sum_of "$fake/bigscreen-bridge-9.9.9.tar.gz")  bigscreen-bridge-9.9.9.tar.gz" > "$fake/SHA256SUMS"
 cat > "$fake/latest" <<EOF
 {"tag_name": "v9.9.9", "draft": false, "prerelease": false, "assets": [
  {"name": "bigscreen-bridge-9.9.9.tar.gz", "browser_download_url": "file://$fake/bigscreen-bridge-9.9.9.tar.gz"},
  {"name": "SHA256SUMS", "browser_download_url": "file://$fake/SHA256SUMS"}]}
 EOF
-BIGSCREEN_RELEASES_API="file://$fake" sh install.sh > "$work/out.log" 2>&1 || { cat "$work/out.log"; fail "install.sh exited non-zero"; }
+# The checksum needs no program of its own: neither name of the usual ones works here.
+for tool in sha256sum shasum; do printf '#!/bin/sh\nexit 127\n' > "$work/bin/$tool"; chmod +x "$work/bin/$tool"; done
+# Read from standard input, as `curl ... | sh` does, in a folder whose files are named like the
+# modules it uses (a downloads folder, say): Python must not run those.
+mkdir "$work/planted"
+for module in hashlib json os; do echo "open('$work/planted-ran', 'a').write('$module ')" > "$work/planted/$module.py"; done
+(cd "$work/planted" && BIGSCREEN_RELEASES_API="file://$fake" sh < "$repo/install.sh") > "$work/out.log" 2>&1 || { cat "$work/out.log"; fail "install.sh exited non-zero"; }
+[ ! -e "$work/planted-ran" ] || fail "install.sh ran a module of the working directory: $(cat "$work/planted-ran")"
 case "$(linked)" in "$share/venvs/9.9.9-"*) ;; *) fail "install.sh did not install 9.9.9" ;; esac
 grep -Fq -- "--require-hashes --only-binary :all: -r requirements-tv.txt [$share/releases/9.9.9]" "$LOG" \
     || fail "the release was not installed from its own lock: $(grep '^pip ' "$LOG")"
@@ -230,5 +267,13 @@ rm -rf "$share/releases/9.9.9"
 if BIGSCREEN_RELEASES_API="file://$fake" sh install.sh > "$work/out.log" 2>&1; then fail "a bad checksum was accepted"; fi
 grep -q "Checksum mismatch" "$work/out.log" || fail "no checksum message"
 [ ! -e "$share/releases/9.9.9" ] || fail "a bad archive was unpacked"
+
+# So does one without a checksum, or with only another file's.
+for sums in "" "$(sum_of "$fake/bigscreen-bridge-9.9.9.tar.gz")  bigscreen-bridge-9.9.9.tar.gz.old"; do
+    echo "$sums" > "$fake/SHA256SUMS"
+    if BIGSCREEN_RELEASES_API="file://$fake" sh install.sh > "$work/out.log" 2>&1; then fail "a missing checksum was accepted"; fi
+    grep -q "Checksum mismatch" "$work/out.log" || fail "no message about the missing checksum"
+    [ ! -e "$share/releases/9.9.9" ] || fail "an unchecked archive was unpacked"
+done
 
 echo "install.sh: all checks passed"

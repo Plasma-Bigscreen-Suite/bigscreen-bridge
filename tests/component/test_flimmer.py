@@ -5,7 +5,7 @@ from unittest.mock import AsyncMock
 import pytest
 from bigscreen_bridge.adapters import APPS, BridgeError
 from bigscreen_bridge.flimmer import FlimmerHook
-from dbus_next import MessageType
+from dbus_fast import MessageType
 
 CHANNEL = "channel-" + "a" * 64
 

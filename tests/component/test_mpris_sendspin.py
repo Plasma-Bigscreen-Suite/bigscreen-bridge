@@ -3,7 +3,7 @@
 import pytest
 from bigscreen_bridge.adapters import BridgeError
 from bigscreen_bridge.mpris import MprisRegistry
-from dbus_next import Message
+from dbus_fast import Message
 from test_dbus_edges import FakeMpris, player
 
 SENDSPIN = "org.mpris.MediaPlayer2.sendspin"

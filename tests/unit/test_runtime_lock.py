@@ -121,7 +121,7 @@ def test_a_stale_lock_is_reported():
     assert check(pyproject, tv_in, tv_lock, test_lock) == []
 
     # A dependency added to pyproject.toml and not to the lock.
-    added = pyproject.replace('"dbus-next==0.2.3"', '"dbus-next==0.2.3", "zeroconf==1.0"')
+    added = pyproject.replace('"dbus-fast==5.2.0"', '"dbus-fast==5.2.0", "zeroconf==1.0"')
     assert any("requirements-tv.in is not" in p for p in check(added, tv_in, tv_lock, test_lock))
     assert any(
         "zeroconf==1.0 is not satisfied" in p

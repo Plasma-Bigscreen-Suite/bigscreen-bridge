@@ -32,8 +32,8 @@ from bigscreen_bridge.server import Bridge, application
 from bigscreen_bridge.speaker_hold import SpeakerHold
 from bigscreen_bridge.status import PATH, PairingInterface, StatusInterface, StatusSignal
 from bigscreen_bridge.update_control import Updates
-from dbus_next.aio import MessageBus
-from dbus_next.service import ServiceInterface, method
+from dbus_fast.aio import MessageBus
+from dbus_fast.service import ServiceInterface, method
 
 
 class WindowManager:

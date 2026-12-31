@@ -17,9 +17,10 @@ mkdir -p "$install_root" "$venvs" "$config_root" "$units"
 chmod 700 "$config_root"
 
 # A new venv for every install, under venvs/; `venv` points at the current one, so
-# rolling back is a relink. The link moves only after pip has succeeded, so a failed
-# install (a download whose hash is not in the lock included) leaves the working venv in use. Scripts in a venv hold its absolute path,
-# so a venv is never renamed once built.
+# rolling back is a relink. The link moves only after pip has succeeded and the new venv's Python
+# can load the bridge, so a failed install (a download whose hash is not in the lock included)
+# leaves the working venv in use. Scripts in a venv hold its absolute path, so a venv is never
+# renamed once built.
 if [ -d "$install_root/venv" ] && [ ! -L "$install_root/venv" ]; then
     rm -rf "$venvs/previous"
     mv "$install_root/venv" "$venvs/previous"
@@ -36,6 +37,11 @@ if ! "$target/bin/pip" install --quiet --require-hashes --only-binary :all: -r r
     || ! "$target/bin/pip" install --quiet --no-deps --no-index --no-build-isolation .; then
     rm -rf "$target"
     echo "pip install failed; the bridge still runs the previous version" >&2
+    exit 1
+fi
+if ! "$target/bin/python" -c 'import bigscreen_bridge.server'; then
+    rm -rf "$target"
+    echo "The new version does not load on this Python; the bridge still runs the previous version" >&2
     exit 1
 fi
 ln -sfn "$target" "$install_root/venv"

@@ -56,7 +56,7 @@ async def test_mqtt_state_topic_carries_no_diagnostics(bridge, recorder):
 
 
 class FakeBus:
-    """Collects what dbus-next would broadcast for an exported interface."""
+    """Collects what dbus-fast would broadcast for an exported interface."""
 
     def __init__(self):
         self.signals = []
@@ -70,7 +70,7 @@ async def test_status_interface_is_read_only_and_signals_without_data(bridge, re
     wire(b, recorder)
     status = StatusInterface(lambda: json.dumps(b.status()))
     bus = FakeBus()
-    StatusInterface._add_bus(status, bus)
+    StatusInterface._add_bus(status, bus, lambda interface, method: None)
     introspection = status.introspect()
     assert introspection.name == INTERFACE == "org.bigscreen.Bridge.Status"
     assert [m.name for m in introspection.methods] == ["Status"]
