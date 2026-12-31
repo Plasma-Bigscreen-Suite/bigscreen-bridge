@@ -35,6 +35,7 @@ chmod +x "$work/bin/"*
 export PATH="$work/bin:$PATH"
 
 fail() { echo "FAIL: $*"; exit 1; }
+sum_of() { "$real_python" -c 'import hashlib, sys; print(hashlib.sha256(open(sys.argv[1], "rb").read()).hexdigest())' "$1"; }
 share="$HOME/.local/share/bigscreen-bridge"
 config="$HOME/.config/bigscreen-bridge/config.json"
 version=$(sed -n 's/^version = "\(.*\)"$/\1/p' pyproject.toml | head -n 1)
@@ -137,8 +138,7 @@ with zipfile.ZipFile(sys.argv[1], "w") as wheel:
         wheel.writestr(name, data)
     wheel.writestr(f"{info}/RECORD", record + f"{info}/RECORD,,\n")
 WHEEL
-good=$(sha256sum "$wheels/tinydep-1.0-py3-none-any.whl" 2>/dev/null || shasum -a 256 "$wheels/tinydep-1.0-py3-none-any.whl")
-good=${good%% *}
+good=$(sum_of "$wheels/tinydep-1.0-py3-none-any.whl")
 tar -cf - --exclude ./.git --exclude ./.venv --exclude ./.superpowers . | tar -xf - -C "$tampered"
 for hash in 0000000000000000000000000000000000000000000000000000000000000000 "$good"; do
     printf 'tinydep==1.0 \\\n    --hash=sha256:%s\n' "$hash" > "$tampered/requirements-tv.txt"
@@ -183,20 +183,50 @@ cat > "$work/bin/systemd-run" <<'EOF'
 for a in "$@"; do echo "systemd-run-arg $a" >> "$LOG"; done
 EOF
 chmod +x "$work/bin/systemd-run"
+# No QML runner of the machine's own: only tools this test puts there, and what the scripts need.
+mkdir "$work/tools"
+for tool in sh dirname readlink systemctl systemd-run; do ln -s "$(command -v "$tool")" "$work/tools/$tool"; done
+status_screen() { PATH="$work/runner:$work/tools" sh "$HOME/.local/share/bigscreen-status/run.sh" "$@"; }
+runner() { # NAME...: the only QML runners there are
+    rm -rf "$work/runner"; mkdir "$work/runner"
+    for name in "$@"; do printf '#!/bin/sh\n' > "$work/runner/$name"; chmod +x "$work/runner/$name"; done
+}
+runner qml6
 private="$HOME/.local/share/bigscreen-suite/bigscreen-ui/lib/x86_64-linux-gnu/qml"
 : > "$LOG"
-sh "$HOME/.local/share/bigscreen-status/run.sh" --fixtures healthy
+status_screen --fixtures healthy
 grep -qx "systemd-run-arg --setenv=QML_IMPORT_PATH=$private" "$LOG" || { cat "$LOG"; fail "run.sh did not pass the private build"; }
 grep -qx "systemd-run-arg --setenv=QML_XHR_ALLOW_FILE_READ=1" "$LOG" || fail "run.sh lost the file-read switch"
 grep -qx "systemd-run-arg --fixtures" "$LOG" || fail "run.sh lost its arguments"
 : > "$LOG"
-QML_IMPORT_PATH=/opt/qml sh "$HOME/.local/share/bigscreen-status/run.sh"
+(export QML_IMPORT_PATH=/opt/qml; status_screen)
 grep -qx "systemd-run-arg --setenv=QML_IMPORT_PATH=$private:/opt/qml" "$LOG" || { cat "$LOG"; fail "run.sh dropped QML_IMPORT_PATH"; }
 rm -rf "$HOME/.local/share/bigscreen-suite"
 : > "$LOG"
-sh "$HOME/.local/share/bigscreen-status/run.sh"
+status_screen
 ! grep -q "QML_IMPORT_PATH" "$LOG" || { cat "$LOG"; fail "run.sh set QML_IMPORT_PATH without a private build"; }
-grep -q "systemd-run-arg qml6" "$LOG" || fail "run.sh did not start qml6"
+grep -qx "systemd-run-arg qml6" "$LOG" || fail "run.sh did not start qml6"
+
+# The runner is found by looking for it: qml-qt6 is its other name, and where neither is on PATH
+# Qt says where its programs are.
+: > "$LOG"
+runner qml-qt6
+status_screen --fixtures
+grep -qx "systemd-run-arg qml-qt6" "$LOG" || { cat "$LOG"; fail "run.sh did not start qml-qt6"; }
+: > "$LOG"
+runner qtpaths-qt6
+mkdir "$work/qt-bin"
+printf '#!/bin/sh\n[ "$*" = "--query QT_INSTALL_BINS" ] && echo "%s"\n' "$work/qt-bin" > "$work/runner/qtpaths-qt6"
+printf '#!/bin/sh\n' > "$work/qt-bin/qml"
+chmod +x "$work/qt-bin/qml"
+status_screen
+grep -qx "systemd-run-arg $work/qt-bin/qml" "$LOG" || { cat "$LOG"; fail "run.sh did not ask Qt for its runner"; }
+# Without one it says so and leaves a running screen alone.
+: > "$LOG"
+runner
+if status_screen > "$work/out.log" 2>&1; then fail "run.sh succeeded without a QML runner"; fi
+grep -q "qml6 or qml-qt6" "$work/out.log" || { cat "$work/out.log"; fail "run.sh did not name the missing runner"; }
+[ ! -s "$LOG" ] || { cat "$LOG"; fail "run.sh touched the running screen without a QML runner"; }
 
 echo "install-tv.sh: all checks passed"
 

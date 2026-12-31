@@ -6,6 +6,17 @@
 #   run.sh --fixtures [scenario[:card[:sources]]]   fixture mode
 #   ... --shot FILE                  draw the screen to FILE and quit (see main.qml)
 here="$(dirname "$(readlink -f "$0")")"
+# Qt's QML runner is qml6 or qml-qt6; where neither is on PATH, Qt says where its programs are.
+runner=
+for name in qml6 qml-qt6; do
+    if command -v "$name" >/dev/null 2>&1; then runner=$name; break; fi
+done
+for name in qtpaths6 qtpaths-qt6; do
+    [ -z "$runner" ] || break
+    folder=$("$name" --query QT_INSTALL_BINS 2>/dev/null) || continue
+    if [ -x "$folder/qml" ]; then runner="$folder/qml"; fi
+done
+[ -n "$runner" ] || { echo "Bridge Status needs Qt's QML runner (qml6 or qml-qt6), which is not installed" >&2; exit 1; }
 systemctl --user stop bigscreen-status 2>/dev/null
 systemctl --user reset-failed bigscreen-status 2>/dev/null
 # The page needs KDE Bigscreen UI. A build installed with Qt needs nothing; the suite's private
@@ -21,4 +32,4 @@ done
 # Fixture mode reads JSON with XMLHttpRequest, which needs file reads enabled.
 exec systemd-run --user --quiet --collect --unit=bigscreen-status --description="Bridge status screen" \
     --setenv=QML_XHR_ALLOW_FILE_READ=1 ${imports:+"--setenv=QML_IMPORT_PATH=$imports"} \
-    qml6 "$here/main.qml" -- "$@"
+    "$runner" "$here/main.qml" -- "$@"
