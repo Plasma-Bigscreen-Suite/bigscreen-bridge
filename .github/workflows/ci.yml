@@ -20,6 +20,12 @@ on:
   # A merge queue, if one is turned on, needs the required check on its own commits.
   merge_group:
   workflow_dispatch:
+    inputs:
+      drill:
+        description: "cold: run without any cache, as after an outage of it (drill.yml, monthly)"
+        type: choice
+        options: [none, cold]
+        default: none
 
 # Pushes to main share one group and never cancel each other, so releases are made in order;
 # pull requests get a group per ref and cancel older runs.
@@ -40,7 +46,7 @@ jobs:
       # pins ruff with everything else, so Dependabot updates it.
       install: sh scripts/ci-install.sh
       # Its 270 MB of downloads are half of the install. py312 installs in 10 s, so it has no cache.
-      pip-cache: true
+      pip-cache: ${{ inputs.drill != 'cold' }}
       pip-cache-paths: requirements-test-ha.txt
       source: bigscreen-bridge/src/bigscreen_bridge
       unit: tests/unit
@@ -72,12 +78,13 @@ jobs:
     with:
       python-version: "3.14"
       install: sh scripts/ci-install.sh
-      pip-cache: true
+      pip-cache: ${{ inputs.drill != 'cold' }}
       pip-cache-paths: requirements-test-ha.txt
       source: bigscreen-bridge/src/bigscreen_bridge
       integration: tests/integration bigscreen-status/tests/test_keys.py
-      # What the Bridge Status tests run in, from the layers the last run on main left.
-      image-context: .
+      # What the Bridge Status tests run in, from the layers the last run on main left. Without it
+      # test_keys.py builds the same image itself.
+      image-context: ${{ inputs.drill != 'cold' && '.' || '' }}
       image-file: tests/integration/tv/Dockerfile
       image-target: status
       image-tag: bigscreen-status-test
