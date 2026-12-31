@@ -28,7 +28,7 @@ while [ $# -gt 0 ]; do
     esac
     shift
 done
-for tool in curl tar python3 sha256sum systemctl; do
+for tool in curl tar python3 systemctl; do
     command -v "$tool" >/dev/null 2>&1 || { echo "install.sh needs $tool" >&2; exit 1; }
 done
 
@@ -62,8 +62,20 @@ archive="bigscreen-bridge-$version.tar.gz"
 echo "Downloading Bigscreen Bridge $version"
 curl -fsSL -o "$work/$archive" "$archive_url"
 curl -fsSL -o "$work/SHA256SUMS" "$sums_url"
-(cd "$work" && grep "  $archive\$" SHA256SUMS > wanted.sums && sha256sum -c wanted.sums > /dev/null 2>&1) \
+# With Python, which the bridge needs anyway: sha256sum's options differ between systems, and some
+# have shasum instead.
+python3 - "$work/$archive" "$work/SHA256SUMS" <<'PY' \
     || { echo "Checksum mismatch for $archive; nothing was installed" >&2; exit 1; }
+import hashlib, os, sys
+archive, sums = sys.argv[1:]
+with open(archive, "rb") as stream:
+    actual = hashlib.sha256(stream.read()).hexdigest()
+with open(sums) as stream:
+    lines = [line.split() for line in stream]
+name = os.path.basename(archive)
+wanted = {line[0].lower() for line in lines if len(line) == 2 and line[1].lstrip("*") == name}
+sys.exit(wanted != {actual})
+PY
 
 dest="$HOME/.local/share/bigscreen-bridge/releases/$version"
 mkdir -p "$work/unpacked"

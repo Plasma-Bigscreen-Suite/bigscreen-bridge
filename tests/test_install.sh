@@ -240,13 +240,16 @@ tar -cf - --exclude ./.git --exclude ./.venv --exclude ./.superpowers . \
     | tar -xf - -C "$fake/stage/bigscreen-bridge-9.9.9"
 sed -i.bak 's/^version = ".*"$/version = "9.9.9"/' "$fake/stage/bigscreen-bridge-9.9.9/pyproject.toml"
 tar -czf "$fake/bigscreen-bridge-9.9.9.tar.gz" -C "$fake/stage" bigscreen-bridge-9.9.9
-(cd "$fake" && sha256sum bigscreen-bridge-9.9.9.tar.gz > SHA256SUMS)
+echo "$(sum_of "$fake/bigscreen-bridge-9.9.9.tar.gz")  bigscreen-bridge-9.9.9.tar.gz" > "$fake/SHA256SUMS"
 cat > "$fake/latest" <<EOF
 {"tag_name": "v9.9.9", "draft": false, "prerelease": false, "assets": [
  {"name": "bigscreen-bridge-9.9.9.tar.gz", "browser_download_url": "file://$fake/bigscreen-bridge-9.9.9.tar.gz"},
  {"name": "SHA256SUMS", "browser_download_url": "file://$fake/SHA256SUMS"}]}
 EOF
-BIGSCREEN_RELEASES_API="file://$fake" sh install.sh > "$work/out.log" 2>&1 || { cat "$work/out.log"; fail "install.sh exited non-zero"; }
+# The checksum needs no program of its own: neither name of the usual ones works here.
+for tool in sha256sum shasum; do printf '#!/bin/sh\nexit 127\n' > "$work/bin/$tool"; chmod +x "$work/bin/$tool"; done
+# Read from standard input, as `curl ... | sh` does.
+BIGSCREEN_RELEASES_API="file://$fake" sh < install.sh > "$work/out.log" 2>&1 || { cat "$work/out.log"; fail "install.sh exited non-zero"; }
 case "$(linked)" in "$share/venvs/9.9.9-"*) ;; *) fail "install.sh did not install 9.9.9" ;; esac
 grep -Fq -- "--require-hashes --only-binary :all: -r requirements-tv.txt [$share/releases/9.9.9]" "$LOG" \
     || fail "the release was not installed from its own lock: $(grep '^pip ' "$LOG")"
@@ -260,5 +263,13 @@ rm -rf "$share/releases/9.9.9"
 if BIGSCREEN_RELEASES_API="file://$fake" sh install.sh > "$work/out.log" 2>&1; then fail "a bad checksum was accepted"; fi
 grep -q "Checksum mismatch" "$work/out.log" || fail "no checksum message"
 [ ! -e "$share/releases/9.9.9" ] || fail "a bad archive was unpacked"
+
+# So does one without a checksum, or with only another file's.
+for sums in "" "$(sum_of "$fake/bigscreen-bridge-9.9.9.tar.gz")  bigscreen-bridge-9.9.9.tar.gz.old"; do
+    echo "$sums" > "$fake/SHA256SUMS"
+    if BIGSCREEN_RELEASES_API="file://$fake" sh install.sh > "$work/out.log" 2>&1; then fail "a missing checksum was accepted"; fi
+    grep -q "Checksum mismatch" "$work/out.log" || fail "no message about the missing checksum"
+    [ ! -e "$share/releases/9.9.9" ] || fail "an unchecked archive was unpacked"
+done
 
 echo "install.sh: all checks passed"
