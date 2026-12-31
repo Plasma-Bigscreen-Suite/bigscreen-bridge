@@ -248,8 +248,12 @@ cat > "$fake/latest" <<EOF
 EOF
 # The checksum needs no program of its own: neither name of the usual ones works here.
 for tool in sha256sum shasum; do printf '#!/bin/sh\nexit 127\n' > "$work/bin/$tool"; chmod +x "$work/bin/$tool"; done
-# Read from standard input, as `curl ... | sh` does.
-BIGSCREEN_RELEASES_API="file://$fake" sh < install.sh > "$work/out.log" 2>&1 || { cat "$work/out.log"; fail "install.sh exited non-zero"; }
+# Read from standard input, as `curl ... | sh` does, in a folder whose files are named like the
+# modules it uses (a downloads folder, say): Python must not run those.
+mkdir "$work/planted"
+for module in hashlib json os; do echo "open('$work/planted-ran', 'a').write('$module ')" > "$work/planted/$module.py"; done
+(cd "$work/planted" && BIGSCREEN_RELEASES_API="file://$fake" sh < "$repo/install.sh") > "$work/out.log" 2>&1 || { cat "$work/out.log"; fail "install.sh exited non-zero"; }
+[ ! -e "$work/planted-ran" ] || fail "install.sh ran a module of the working directory: $(cat "$work/planted-ran")"
 case "$(linked)" in "$share/venvs/9.9.9-"*) ;; *) fail "install.sh did not install 9.9.9" ;; esac
 grep -Fq -- "--require-hashes --only-binary :all: -r requirements-tv.txt [$share/releases/9.9.9]" "$LOG" \
     || fail "the release was not installed from its own lock: $(grep '^pip ' "$LOG")"

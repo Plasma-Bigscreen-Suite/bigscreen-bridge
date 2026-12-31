@@ -38,7 +38,7 @@ case "$mode" in
     prerelease) url="$api?per_page=30" ;;
 esac
 # The newest matching release's version and asset URLs, one per line.
-release=$(curl -fsSL -H 'Accept: application/vnd.github+json' "$url" | python3 -c '
+release=$(curl -fsSL -H 'Accept: application/vnd.github+json' "$url" | python3 -I -c '
 import json, sys
 data = json.load(sys.stdin)
 releases = data if isinstance(data, list) else [data]
@@ -63,8 +63,8 @@ echo "Downloading Bigscreen Bridge $version"
 curl -fsSL -o "$work/$archive" "$archive_url"
 curl -fsSL -o "$work/SHA256SUMS" "$sums_url"
 # With Python, which the bridge needs anyway: sha256sum's options differ between systems, and some
-# have shasum instead.
-python3 - "$work/$archive" "$work/SHA256SUMS" <<'PY' \
+# have shasum instead. -I: never a module of the directory this runs in.
+python3 -I - "$work/$archive" "$work/SHA256SUMS" <<'PY' \
     || { echo "Checksum mismatch for $archive; nothing was installed" >&2; exit 1; }
 import hashlib, os, sys
 archive, sums = sys.argv[1:]
