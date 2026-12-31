@@ -35,6 +35,7 @@ COMMANDS = frozenset(
         "get_state",
         "diagnostics",
         "browse",
+        "search_results",
         "focus",
         "open",
         "open_uri",

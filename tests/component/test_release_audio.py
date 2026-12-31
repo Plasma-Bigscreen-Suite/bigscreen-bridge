@@ -172,6 +172,46 @@ async def test_a_refused_release_is_not_released():
     assert reply["players"] == result(False) and stremio.sent == []
 
 
+@pytest.mark.parametrize("audio_open", [True, False])
+async def test_a_film_the_viewer_paused_since_the_last_read_only_closes_the_device(audio_open):
+    stremio = FakeStremio(audio_open=audio_open)
+    sessions = await setup(stremio)
+    stremio.playback = "paused"  # with the remote; the bridge has not read it yet
+    reply = await sessions.begin_release("glance", "glance_fullscreen")
+    sent = [RELEASE] if audio_open else []
+    assert reply["players"] == (result(True) if audio_open else []) and stremio.sent == sent
+    assert sessions.listing()[0]["players"] == [] and sessions.receipts == {}
+    await sessions.end(reply["interruption_id"], resume=True)
+    assert stremio.sent == sent and stremio.playback == "paused"
+
+
+async def test_a_film_paused_while_another_is_being_paused_still_closes_the_device():
+    stremio, youtube = FakeStremio(), Hook()
+    sessions = await setup(stremio, vacuumtube=youtube)
+    sessions.players = dict(reversed(sessions.players.items()))
+    pause = youtube.control
+
+    async def control(request_id, command):
+        await pause(request_id, command)
+        stremio.playback = "paused"
+
+    youtube.control = control
+    reply = await sessions.begin_release("glance", "glance_fullscreen")
+    assert youtube.calls == ["pause"] and stremio.sent == [RELEASE] and not stremio.open_device
+    await sessions.end(reply["interruption_id"], resume=False)
+
+
+async def test_an_open_device_of_a_paused_film_is_not_free_while_the_bridge_is_busy():
+    stremio = FakeStremio()
+    sessions = await setup(stremio)
+    stremio.playback = "paused"
+    async with sessions.bridge.lock:
+        reply = await sessions.begin_release("glance", "glance_fullscreen", deadline=0.4)
+        assert reply["players"] == result(False)
+    await sessions.end(reply["interruption_id"])
+    assert stremio.sent == [RELEASE] and stremio.playback == "paused"
+
+
 async def test_the_state_before_the_read_does_not_hide_a_film_that_plays_now():
     stremio = FakeStremio("paused", slow=3)
     sessions = await setup(stremio)

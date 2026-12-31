@@ -4,7 +4,7 @@ All three sit at `/org/bigscreen/Bridge` beside the KWin receiver and the Status
 
   org.bigscreen.Bridge.Interruptions
     Begin(s owner, s reason) -> s id   pause what plays; `owner` is glance, ambient, assist or cast
-    Guard(s owner, s reason) -> s id   pause nothing; resume what paused itself meanwhile
+    Guard(s owner, s reason) -> s id   pause nothing; resume what then paused itself
     End(s id)                          resume what this interruption paused, if still untouched
     List() -> s                        JSON [{"id", "owner", "reason", "players"}]
     Begin(s owner, s reason, s options) -> s   options: JSON {"release_audio": bool, "resume": bool}
@@ -12,7 +12,7 @@ All three sit at `/org/bigscreen/Bridge` beside the KWin receiver and the Status
   org.bigscreen.Bridge.Control
     Execute(s request) -> s            a small allow-list of the WebSocket commands (and updates)
   org.bigscreen.Bridge.Requests
-    Glance(s request) -> s             a camera request for Home Assistant to resolve
+    Glance(s request) -> s             a camera request or a card selection for Home Assistant
 
 Trust model: the session bus belongs to the logged-in user, who can already read the bridge's
 configuration and token, exactly as for the Status interface. `Control` can still do less than
@@ -33,6 +33,7 @@ CONTROL = "org.bigscreen.Bridge.Control"
 REQUESTS = "org.bigscreen.Bridge.Requests"
 UNKNOWN_OWNER = "org.bigscreen.Bridge.Error.UnknownOwner"
 INVALID_OWNER = "org.bigscreen.Bridge.Error.InvalidOwner"
+BUSY = "org.bigscreen.Bridge.Error.Busy"
 COMPONENTS = ("glance", "ambient", "assist", "cast")
 CONTROL_COMMANDS = frozenset(
     (
@@ -95,7 +96,7 @@ def parse_options(text, *names):
     """The options of a JSON object that may have the booleans `names`."""
     try:
         options = json.loads(text) if len(text.encode()) <= REQUEST_LIMIT else None
-    except ValueError:
+    except (ValueError, RecursionError):  # also a number of thousands of digits, and deep nesting
         options = None
     if not isinstance(options, dict) or options.keys() - set(names):
         known = " and ".join(names)
@@ -120,7 +121,8 @@ class InterruptionsInterface(ServiceInterface):
         try:
             return await self.begin(owner, reason, pause, **options)
         except BridgeError as exc:
-            raise DBusError(ErrorType.INVALID_ARGS, str(exc)) from exc
+            # Not InvalidArgs: a caller would take that for an option this bridge does not know.
+            raise DBusError(BUSY if exc.code == "busy" else ErrorType.INVALID_ARGS, str(exc)) from exc
 
     # D-Bus has no optional arguments, so `Begin` and `End` exist twice and the signature of the call
     # chooses. Introspection lists members by their Python names: the plain forms sort last, which is

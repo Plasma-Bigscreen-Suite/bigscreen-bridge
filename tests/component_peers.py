@@ -131,6 +131,13 @@ STATES = {
     },
 }
 
+# What `get_state` of a Glance that shows cards adds to the state above; an older one has none of it.
+CARDS = {
+    "card_schema": 1,
+    "card_layouts": ["text", "key_value", "list", "poster_grid", "chart", "comparison", "steps"],
+    "features": ["overlay_events", "key_targets", "cards", "card_select"],
+}
+
 
 def state_of(component, **changes):
     """A valid `get_state` result of `component`, with `changes` applied."""

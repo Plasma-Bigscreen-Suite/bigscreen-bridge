@@ -23,6 +23,7 @@ from .component_commands import refused_origin
 from .diagnostics import NULL
 
 BROWSE_PATH = re.compile(r"[a-z_]{1,32}")
+READ_LIMIT = 0.5  # seconds a reading may be old when the pause that rests on it is sent
 
 
 def reported_audio(state):
@@ -59,6 +60,7 @@ class Hook:
         self.pushed = False  # the app has announced a change itself
         self.dirty = True  # a refresh is owed
         self.on_change = lambda: None
+        self.found = None  # (playback state, when it was asked, when the last command was sent after it)
         self.recorder = NULL
 
     @property
@@ -86,9 +88,12 @@ class Hook:
         """Send `payload` and return the app's raw reply; `request` sets the deadline."""
         raise NotImplementedError
 
+    def encode(self, request):
+        return json.dumps(request)
+
     async def request(self, command, request_id=None, **kwargs):
         request_id = request_id or str(uuid.uuid4())
-        payload = json.dumps({"id": request_id, "command": command, **kwargs})
+        payload = self.encode({"id": request_id, "command": command, **kwargs})
         try:
             async with asyncio.timeout(self.timeouts.get(command, self.timeout)):
                 raw = await self.transport(payload)
@@ -197,11 +202,17 @@ class Hook:
         return {"items": items, "next_offset": next_offset}
 
     async def control(self, request_id, command, **kwargs):
+        loop = asyncio.get_running_loop()
+        asked = loop.time()
         await self.refresh()
+        if command == "pause" and self.state and loop.time() - asked > READ_LIMIT:
+            asked = loop.time()  # a slow answer; whose pause it is rests on a recent one
+            await self.refresh()
         if not self.is_ready():
             raise BridgeError("not_ready", f"{self.label} player is unavailable")
         if command not in self.state.get("capabilities", []):
             raise BridgeError("unsupported", f"{self.label} does not support this player command")
+        self.found = (self.state.get("media", {}).get("state"), asked, loop.time())
         result = await self.request(command, request_id, **kwargs)
         await self.refresh()
         return result

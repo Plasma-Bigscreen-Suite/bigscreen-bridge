@@ -52,6 +52,10 @@ class Sessions:
         self.players = {}
         self.receipts = {}
 
+    def listing(self):
+        """No interruptions: nothing here takes the sound."""
+        return []
+
     def play(self, playing):
         self.players = (
             {"sendspin": {"id": "sendspin", "app": "couchside", "name": "Sendspin", "state": "playing"}}

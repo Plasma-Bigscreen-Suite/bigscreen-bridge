@@ -15,6 +15,8 @@ from .hooks import SocketHook
 VIDEO_ID = re.compile(r"[A-Za-z0-9_-]{11}")
 PLAYLIST_ID = re.compile(r"[A-Za-z0-9_-]{10,128}")
 KINDS = ("video", "playlist", "search")
+RESULTS_LIMIT = 12
+UNSAFE = re.compile(r"[\x00-\x1f\x7f-\x9f\ud800-\udfff]")  # control characters and lone surrogates
 
 
 def validate_content(kind, value):
@@ -32,6 +34,19 @@ def validate_content(kind, value):
     ):
         raise BridgeError("invalid_request", "Invalid YouTube content ID")
     return kind, value
+
+
+def _text(value):
+    """A string of the app's that is safe to pass on."""
+    if not isinstance(value, str) or len(value) > 200 or UNSAFE.search(value):
+        raise ValueError("Invalid text")
+    return value
+
+
+def _result(row):
+    if not VIDEO_ID.fullmatch(row["video_id"]):
+        raise ValueError("Invalid video ID")
+    return {"video_id": row["video_id"], "title": _text(row["title"]), "channel": _text(row["channel"])}
 
 
 def validate_volume(value):
@@ -92,3 +107,26 @@ class VacuumTubeHook(SocketHook):
         result = await self.request("open", request_id, content_type=kind, content_id=value)
         await self.refresh()
         return result
+
+    async def search_results(self):
+        """The query and videos of the search on screen, in the order shown."""
+        await self.refresh()
+        if not self.is_ready() or "search_results" not in self.state["capabilities"]:
+            raise BridgeError("unsupported", "No selectable results are on screen")
+        try:
+            result = await self.request("list_results")
+            rows = result["results"]
+            if not isinstance(rows, list) or len(rows) > RESULTS_LIMIT:
+                raise ValueError("Invalid results")
+            return {"query": _text(result["query"]), "results": [_result(row) for row in rows]}
+        except (KeyError, TypeError, ValueError) as exc:
+            raise BridgeError("invalid_response", "Invalid VacuumTube search results") from exc
+        except BridgeError as exc:
+            if not getattr(exc, "from_app", False):
+                raise
+            # The app's own code and text stay here; a client gets one of these three.
+            if exc.code == "unsupported":  # the search closed since the read above
+                raise BridgeError("unsupported", "No selectable results are on screen") from exc
+            if exc.code == "not_ready":
+                raise BridgeError("not_ready", "VacuumTube is not ready") from exc
+            raise BridgeError("invalid_response", "Invalid VacuumTube search results") from exc

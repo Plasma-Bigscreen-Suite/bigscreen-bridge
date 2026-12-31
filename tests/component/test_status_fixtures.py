@@ -49,7 +49,10 @@ def reference():
         "role": "other",
     }
     bridge.sessions = SimpleNamespace(
-        players={}, receipts={}, mpris=SimpleNamespace(players={"mpris::1.1": player}, followers={})
+        players={},
+        receipts={},
+        listing=list,
+        mpris=SimpleNamespace(players={"mpris::1.1": player}, followers={}),
     )
     for hook in (bridge.couchside, bridge.stremio, bridge.flimmer, bridge.vacuumtube):
         recorder.hook_error(hook, BridgeError("not_ready", "unavailable"))

@@ -19,6 +19,8 @@ INTEGRATION = Path(services.__file__).parent
 NEWER = "toggle_assistant" in services.ACTIONS
 # An integration with the Couchloom Cast actions (an older checkout has none).
 CAST = "cast_send" in services.ACTIONS
+# The assistant's actions, which answer (an older integration has none).
+ANSWERS = getattr(services, "ANSWERS", {})
 
 
 def recorder(b, error=None):
@@ -38,6 +40,7 @@ def recorder(b, error=None):
 def install(coordinator, *others):
     """Set the coordinator (and stand-in televisions) up as loaded entries, with the actions."""
     coordinator.entry.runtime_data = coordinator
+    coordinator.entry.title = "TV"
     entries = [coordinator.entry, *(SimpleNamespace(runtime_data=other) for other in others)]
     entries.append(SimpleNamespace(runtime_data=None))  # an entry that failed to set up
     coordinator.hass.config_entries = SimpleNamespace(async_entries=lambda domain=None: entries)
@@ -48,7 +51,7 @@ def install(coordinator, *others):
 def television(device_id):
     return SimpleNamespace(
         data={"device_id": device_id},
-        entry=SimpleNamespace(options={}),
+        entry=SimpleNamespace(entry_id=f"entry-{device_id}", options={}, title=device_id),
         client=SimpleNamespace(command=AsyncMock(return_value={})),
         sent_cameras=set(),
     )
@@ -62,7 +65,7 @@ async def test_actions_are_registered_once(coordinator):
     hass = coordinator.hass
     assert await async_setup(hass, {})
     assert await async_setup(hass, {})  # a second call changes nothing
-    assert set(hass.services.async_services_for_domain(DOMAIN)) == set(services.ACTIONS)
+    assert set(hass.services.async_services_for_domain(DOMAIN)) == {*services.ACTIONS, *ANSWERS}
     assert len(services.ACTIONS) == (13 if NEWER else 10) + (4 if CAST else 0)
 
 
@@ -400,7 +403,8 @@ def test_every_action_has_strings_icons_and_a_description():
     described = yaml.safe_load((INTEGRATION / "services.yaml").read_text())
     icons = json.loads((INTEGRATION / "icons.json").read_text())
     text = strings()
-    assert set(described) == set(text["services"]) == set(icons["services"]) == set(services.ACTIONS)
+    actions = {*services.ACTIONS, *ANSWERS}
+    assert set(described) == set(text["services"]) == set(icons["services"]) == actions
     assert text == json.loads((INTEGRATION / "translations" / "en.json").read_text())
     for action, body in described.items():
         assert body["target"] == {"entity": {"integration": DOMAIN}}

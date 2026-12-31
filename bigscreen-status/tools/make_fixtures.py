@@ -266,7 +266,7 @@ class World:
             if player.get("app") not in native:
                 players[player["id"]] = player
         registry = SimpleNamespace(players={p["id"]: p for p in mpris}, followers={"vacuumtube": bridge.vacuumtube})
-        bridge.sessions = SimpleNamespace(players=players, mpris=registry,
+        bridge.sessions = SimpleNamespace(players=players, mpris=registry, listing=list,
                                           receipts={k: {} for k in paused_by_bridge})
         self.events = []
         self.baseline()

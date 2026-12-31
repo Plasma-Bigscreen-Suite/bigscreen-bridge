@@ -7,6 +7,7 @@ Bounds are the contract's (section 1 for strings, sections 2 to 4 for each comma
 """
 
 import datetime
+import ipaddress
 import re
 import sys
 from urllib.parse import urlsplit
@@ -44,6 +45,17 @@ ENTITY = re.compile(r"camera\.[a-z0-9_]{1,255}")
 DATE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
 CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 SOURCE_LIMIT = 8  # camera sources; Home Assistant sends three at most
+CARD_LIMIT = 12000  # bytes of a card as `card_size` counts them; Glance reads at most 16 KiB a request
+CARD_VALUE = 1e308  # the largest magnitude in a chart
+CARD_CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f]")  # Unicode category Cc
+LAYOUT = re.compile(r"[a-z0-9_]{1,64}")
+REF = re.compile(r"[A-Za-z0-9_-]{22}")
+# A card's image: the characters a URL may have, then its host (a name or `[IPv6]`) and port. Written
+# out here, as in Glance, because URL libraries differ in what they let pass.
+URL_CHARACTERS = re.compile(r"(?:[!#$&'()*+,\-./0-9:;=?@A-Z\[\]_a-z~]|%[0-9A-Fa-f]{2})+")
+IMAGE = re.compile(r"[Hh][Tt][Tt][Pp][Ss]?://(?:\[([^\]%/?#]+)\]|([^\[\]:@/?#]+))(?::([0-9]*))?(?:[/?#].*)?")
+LABEL = r"(?!-)[A-Za-z0-9_-]{1,63}(?<!-)"
+HOST = re.compile(rf"(?=.{{1,253}}\Z){LABEL}(?:\.{LABEL})*\.?")
 # An origin as Glance reports it: lower-case scheme and host, the port always written out.
 ORIGIN = re.compile(r"https?://(?:[a-z0-9.-]{1,253}|\[[0-9a-f:.]{2,45}\]):[0-9]{1,5}")
 
@@ -65,9 +77,9 @@ def fields(value, required, optional, what="request"):
             check(value[key])
 
 
-def text(low, high):
+def text(low, high, control=CONTROL):
     def check(value):
-        if not isinstance(value, str) or not low <= len(value) <= high or CONTROL.search(value):
+        if not isinstance(value, str) or not low <= len(value) <= high or control.search(value):
             raise invalid("Invalid text")
 
     return check
@@ -184,6 +196,144 @@ def experience(name, params, state, television=False):
     EXPERIENCES[name]({} if params is MISSING and name == "tv-controls" else params, television)
 
 
+def _finite(value):
+    number(-sys.float_info.max, sys.float_info.max)(value)
+
+
+def card_text(low, high):
+    return text(low, high, CARD_CONTROL)
+
+
+def is_whole(value):
+    """A number without a fraction: `1` and `1.0` are the same in JSON. A boolean is never a number."""
+    return type(value) is int or (type(value) is float and value.is_integer())
+
+
+def card_whole(low, high):
+    def check(value):
+        if not is_whole(value) or not low <= value <= high:
+            raise invalid("Number out of range")
+
+    return check
+
+
+def _picture(value):
+    card_text(1, 1024)(value)
+    parts = IMAGE.fullmatch(value) if URL_CHARACTERS.fullmatch(value) else None
+    if not parts:
+        raise invalid("Invalid image URL")
+    address, host, port = parts.groups()
+    if port and not 1 <= int(port) <= 65535:
+        raise invalid("Invalid image port")
+    try:
+        if address:
+            ipaddress.IPv6Address(address)
+        elif host.removesuffix(".").rpartition(".")[2].isdecimal():  # numbers at the end: no name
+            ipaddress.IPv4Address(host)
+        elif not HOST.fullmatch(host):
+            raise invalid("Invalid image host")
+    except ValueError as exc:
+        raise invalid("Invalid image host") from exc
+
+
+# A card's layout -> its items' (required, optional) keys, and the most items it takes.
+CARD_ITEMS = {
+    "text": ({"text": card_text(1, 600)}, {}, 24),
+    "key_value": ({"label": card_text(1, 64), "value": card_text(1, 120)}, {"unit": card_text(1, 16)}, 24),
+    "list": ({"label": card_text(1, 120)}, {"detail": card_text(1, 160), "ref": matching(REF)}, 24),
+    "poster_grid": (
+        {"label": card_text(1, 120)},
+        {"detail": card_text(1, 80), "image": _picture, "ref": matching(REF)},
+        12,
+    ),
+    "chart": ({"label": card_text(1, 32), "value": number(-CARD_VALUE, CARD_VALUE)}, {}, 24),
+    "comparison": ({"label": card_text(1, 64), "values": listing(card_text(0, 64), 2, 4)}, {}, 12),
+    "steps": ({"text": card_text(1, 400)}, {"detail": card_text(1, 160)}, 24),
+}
+CARD_ACTION = {"label": card_text(1, 40), "ref": matching(REF)}
+
+
+def card_size(value):
+    """The bytes of a card as compact UTF-8 JSON, the same in every language.
+
+    A number counts by its value, not by its spelling, which a JSON parser does not keep: the digits
+    of a whole number below 2**53, 24 bytes for any other. Of text only `"` and `\\` count as escaped.
+    A loop, so that no depth of nesting is too much.
+    """
+    size, rest = 0, [value]
+    while rest:
+        part = rest.pop()
+        if isinstance(part, str):
+            size += len(part.encode()) + part.count('"') + part.count("\\") + 2
+        elif isinstance(part, dict):
+            size += 2 + max(0, 2 * len(part) - 1)  # braces, colons and commas
+            rest += [*part.keys(), *part.values()]
+        elif isinstance(part, list):
+            size += 2 + max(0, len(part) - 1)
+            rest += part
+        elif part is None or isinstance(part, bool):
+            size += 5 if part is False else 4
+        else:
+            size += len(str(int(part))) if is_whole(part) and abs(part) < 2**53 else 24
+    return size
+
+
+def card(value, state):
+    """A card of schema 1, for a Glance that lists its layout.
+
+    Glance judges a card in the same order: the schema, the layout, the size, then the rest. A
+    later schema or layout may have keys, bounds and a size that are unknown here.
+    """
+    schema, layout = value.get("schema"), value.get("layout")
+    if not is_whole(schema):
+        raise invalid("The card schema must be a whole number")
+    if schema != 1:
+        raise BridgeError("unsupported", "The bridge cannot check this card schema")
+    matching(LAYOUT)(layout)
+    features = state.get("features")
+    if not isinstance(features, list) or "cards" not in features:
+        raise BridgeError("unsupported", "This Glance does not show cards")
+    offered, layouts = state.get("card_schema"), state.get("card_layouts")
+    if not is_whole(offered) or offered != 1 or not isinstance(layouts, list) or layout not in layouts:
+        raise BridgeError("unsupported", "This Glance does not show this card")
+    if layout not in CARD_ITEMS:
+        raise BridgeError("unsupported", "The bridge cannot check this card layout")
+    try:
+        size = card_size(value)
+    except UnicodeEncodeError as exc:  # half a surrogate pair
+        raise invalid("Invalid card") from exc
+    if size > CARD_LIMIT:
+        raise invalid(f"A card is at most {CARD_LIMIT} bytes")
+    item_required, item_optional, most = CARD_ITEMS[layout]
+    # Any other state than `ready` shows the summary in place of the items.
+    ready = value.get("state", "ready") == "ready"
+    items = listing(
+        lambda item: fields(item, item_required, item_optional, "card item"),
+        *((1, most) if ready else (0, 0)),
+    )
+    required = {"type": anything, "schema": anything, "layout": anything, "title": card_text(1, 200)}
+    optional = {
+        "summary": card_text(1, 500),
+        "state": choice("ready", "empty", "offline", "error"),
+        "items": items,
+        "page_size": card_whole(1, 8),
+        "expires": card_whole(5, 3600),
+        "actions": listing(lambda action: fields(action, CARD_ACTION, {}, "card action"), 0, 4),
+    }
+    if layout == "comparison":
+        required["columns"] = listing(card_text(1, 64), 2, 4)
+    if layout == "chart":
+        optional["unit"] = card_text(1, 16)
+    needed = "items" if ready else "summary"
+    required[needed] = optional.pop(needed)
+    fields(value, required, optional, "card")
+    rows = value.get("items", [])
+    if layout == "comparison" and any(len(row["values"]) != len(value["columns"]) for row in rows):
+        raise invalid("A compared row needs one value per column")
+    if "expires" not in value and (value.get("actions") or any("ref" in row for row in rows)):
+        raise invalid("A card with a ref needs expires")
+
+
 def content(value, state, television=False):
     kind = value.get("type") if isinstance(value, dict) else None
     if television and kind != "camera":
@@ -191,6 +341,8 @@ def content(value, state, television=False):
     if kind == "camera":
         rest = {key: item for key, item in value.items() if key != "type"}
         return camera(rest, television)
+    if kind == "card":
+        return card(value, state)
     kinds = {
         "image": ({"url": url}, {"title": TITLE}),
         "video": ({"url": url}, {"title": TITLE}),
@@ -225,7 +377,7 @@ def _sensor_value(value):
     if isinstance(value, str):
         text(1, 64)(value)
     else:
-        number(-sys.float_info.max, sys.float_info.max)(value)  # any finite number
+        _finite(value)
 
 
 PRESENTATION = choice("passive", "interactive", "fullscreen")
@@ -396,12 +548,22 @@ def validate(command, request, state):
 
 
 def validate_request(payload, state):
-    """A camera request made on the television for Home Assistant to resolve, checked."""
+    """A request made on the television for Home Assistant to resolve, checked.
+
+    `show` and `open` ask for a camera; `select` hands back the `ref` of a card's item or action.
+    """
     fields(
         payload,
-        {"request_id": text(1, 128), "command": choice("show", "open"), "arguments": anything},
+        {"request_id": text(1, 128), "command": choice("show", "open", "select"), "arguments": anything},
         {},
     )
+    if payload["command"] == "select":
+        # Glance sends it rather than takes it, so it is one of its features, not its capabilities.
+        features = state.get("features")
+        if not isinstance(features, list) or "card_select" not in features:
+            raise BridgeError("unsupported", "This Glance does not offer selections")
+        fields(payload["arguments"], {"overlay_id": IDENT, "ref": matching(REF)}, {})
+        return payload
     _capable(payload["command"], state)
     VALIDATORS["glance", payload["command"]](payload["arguments"], state, True)
     return payload

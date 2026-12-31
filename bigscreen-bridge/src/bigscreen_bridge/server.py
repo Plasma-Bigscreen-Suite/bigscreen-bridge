@@ -166,6 +166,7 @@ class Adapter:
     parse_open: callable  # validated request -> arguments for `deliver`
     deliver: str = "open"  # hook coroutine that performs the navigation
     commands: tuple = ()  # player commands the app may negotiate
+    abilities: tuple = ("release_audio",)  # what else it may negotiate; not player commands
     resume: bool = False
     owner: str | None = None  # an external playback owner; never add transport controls
 
@@ -187,7 +188,14 @@ ADAPTERS = {
             "stremio", "stremio_", (), _open_stremio, commands=("play", "pause", "stop", "seek"), resume=True
         ),
         Adapter("flimmer", "flimmer_", ("channel",), _open_flimmer, commands=("play", "pause", "stop")),
-        Adapter("vacuumtube", "youtube_", (), _open_youtube, commands=PLAYER_COMMANDS),
+        Adapter(
+            "vacuumtube",
+            "youtube_",
+            (),
+            _open_youtube,
+            commands=PLAYER_COMMANDS,
+            abilities=("release_audio", "search_results"),
+        ),
     )
 }
 
@@ -205,6 +213,7 @@ class Bridge:
         self.client_auth = {}  # client -> handshake credential, checked again before every frame
         self.close_reasons = {}  # client -> why the bridge itself dropped it
         self.publishers = []  # extra transports told about every state change
+        self.announced = []  # the interruptions as clients were last told
         self.lock = asyncio.Lock()
         self.launch_tasks = {}
         self.couchside = None
@@ -260,8 +269,9 @@ class Bridge:
             and (loaded or c.startswith("volume_"))
             and (c != "seek" or media.get("duration", 0) > 0)
         ]
-        # Not a player command: it says the bridge can have the app close the audio device.
-        app["capabilities"] += [c for c in ("release_audio",) if c in negotiated]
+        # `release_audio`: the bridge can have the app close the audio device.
+        # `search_results`: a search with results is on screen, for the command of that name.
+        app["capabilities"] += [c for c in adapter.abilities if c in negotiated]
 
     def active_app(self):
         """The snapshot's `active_app`: the app whose window is active, or the one under Glance."""
@@ -302,8 +312,10 @@ class Bridge:
         if self.lights and self.lights.state:
             snapshot["lights"] = self.lights.state
         if self.sessions:
+            interruptions = self.sessions.listing()  # first: it drops those that have expired
             snapshot["sessions"] = list(self.sessions.players.values())
             snapshot["paused_by_bridge"] = list(self.sessions.receipts)
+            snapshot["interruptions"] = interruptions
         if self.sendspin and (self.sendspin.state.get("available") or self._couchside_installed()):
             streams = (self.audio.state.get("streams") if self.audio else None) or []
             ours = [row for row in streams if row.get("role") == "sendspin"]
@@ -425,6 +437,7 @@ class Bridge:
 
     async def notify(self):
         self.diagnostics.changed()
+        self.announced = self.sessions.listing() if self.sessions else []
         if self.clients:
             await asyncio.gather(*(self.send(c, self.snapshot()) for c in list(self.clients)))
         for publish in list(self.publishers):
@@ -440,7 +453,8 @@ class Bridge:
                 await self.broadcast(frame)
 
     async def broadcast(self, frame):
-        await asyncio.gather(*(self.send(client, frame) for client in list(self.clients)))
+        """Send `frame` to every client; whether it went out to at least one."""
+        return any(await asyncio.gather(*(self.send(client, frame) for client in list(self.clients))))
 
     def later(self, coroutine):
         """Run `coroutine` without waiting for it; a failure is logged by class name only."""
@@ -466,15 +480,17 @@ class Bridge:
             raise BridgeError("unsupported", "Media sessions are unavailable")
         if release_audio:
             result = await self.sessions.begin_release(owner, reason, resume=resume)
-            self.later(self.notify())
-            return result
-        interruption_id = await self.sessions.begin(owner, reason, pause, resume=resume)
-        # The reply must not wait for clients; they hear about the pauses once they are done.
-        self.later(self._notify_after(self.sessions.interruptions[interruption_id]["task"]))
-        return {"interruption_id": interruption_id}
+        else:
+            result = {"interruption_id": await self.sessions.begin(owner, reason, pause, resume=resume)}
+        # The reply must not wait for clients.
+        self.later(self._notify_begun(self.sessions.interruptions.get(result["interruption_id"])))
+        return result
 
-    async def _notify_after(self, task):
-        await asyncio.wait({task})
+    async def _notify_begun(self, record):
+        """Clients hear about the pauses once they are done, and before that if they take long."""
+        if record and not record["task"].done():
+            await self.notify()
+            await asyncio.wait({record["task"]})
         await self.notify()
 
     async def interruption_end(self, interruption_id, resume=None):
@@ -500,14 +516,14 @@ class Bridge:
         return json.dumps(envelope(response))
 
     async def glance_request(self, payload):
-        """`org.bigscreen.Bridge.Requests.Glance`: pass a camera request on to Home Assistant."""
+        """`org.bigscreen.Bridge.Requests.Glance`: pass a camera request or a selection on."""
         request_id = ""
         try:
             if len(payload.encode()) > REQUEST_LIMIT:
                 raise BridgeError("invalid_request", "The request is larger than 16 KiB")
             try:
                 data = json.loads(payload)
-            except json.JSONDecodeError as exc:
+            except (ValueError, RecursionError) as exc:  # not only JSONDecodeError: see `handle`
                 raise BridgeError("invalid_request", "Expected a JSON object") from exc
             given = data.get("request_id") if isinstance(data, dict) else None
             if isinstance(given, str) and 1 <= len(given) <= 128:
@@ -515,11 +531,11 @@ class Bridge:
             if not self.owned("glance") or self.components.hooks["glance"].state is None:
                 raise BridgeError("unsupported", "Glance is not running")
             data = validate_request(data, self.components.hooks["glance"].state)
-            if not self.clients:
-                raise BridgeError("unavailable", "No Home Assistant client is connected")
-            await self.broadcast(
+            # Which client is Home Assistant is not known: none of them says so.
+            if not await self.broadcast(
                 {"type": "event", "event": "glance_request", "at": round(time.time(), 3), "data": data}
-            )
+            ):
+                raise BridgeError("unavailable", "No client is connected")
         except BridgeError as exc:
             return json.dumps(refusal(exc.code, str(exc), request_id))
         return json.dumps({"id": request_id, "ok": True, "result": {"delivered": True}})
@@ -533,11 +549,13 @@ class Bridge:
         return True
 
     async def send(self, client, data):
+        """Whether it went out; a client that is no longer paired, or whose connection broke, is closed."""
         try:
             async with asyncio.timeout(5):
                 if not await self.client_authorized(client):
-                    return
+                    return False
                 await client.send_json(data)
+                return True
         except (ConnectionError, RuntimeError, TimeoutError) as exc:
             if client in self.clients:
                 self.close_reasons[client] = (
@@ -545,6 +563,7 @@ class Bridge:
                 )
             self.clients.discard(client)
             await client.close()
+            return False
 
     async def refresh_installed(self):
         """Re-read the installed Flatpak apps; on failure keep what the bridge knew."""
@@ -681,14 +700,31 @@ class Bridge:
             if not isinstance(request.get("muted"), bool):
                 raise BridgeError("invalid_request", "Muted must be boolean")
             kwargs["muted"] = request["muted"]
-        async with self.lock:
-            try:
-                result = await hook.control(request["id"], command, **kwargs)
-            except BridgeError as exc:
-                self.diagnostics.hook_error(hook, exc)
-                raise
-            await self.notify()
-            return result
+        sessions = self.sessions
+        with sessions.commanded(adapter.app, command) if sessions else contextlib.nullcontext():
+            async with self.lock:
+                try:
+                    result = await hook.control(request["id"], command, **kwargs)
+                except BridgeError as exc:
+                    self.diagnostics.hook_error(hook, exc)
+                    raise
+                await self.notify()
+                return result
+
+    async def search_results(self, request):
+        """The videos of the YouTube search on screen. Read-only: no focus, launch or `self.lock`."""
+        if request.keys() - {"id", "command", "app"}:
+            raise BridgeError("invalid_request", "Unexpected command arguments")
+        hook = self.hook("vacuumtube") if request.get("app") == "vacuumtube" else None
+        if hook is None:
+            raise BridgeError("unsupported", "No search results for this application")
+        previous = significant(self.snapshot())
+        try:
+            return {"app": "vacuumtube", **await hook.search_results()}
+        finally:
+            # The service's loop compares with what it read last, so it would miss a change read here.
+            if previous != significant(self.snapshot()):
+                await self.notify()
 
     async def component_command(self, request):
         """Validate, then forward as one `Execute`. No `self.lock`: a cold launch holds it for 25 s."""
@@ -791,10 +827,15 @@ class Bridge:
                 return await self.interruption_begin("home_assistant", request.get("reason", ""), **options)
             if not isinstance(request.get("interruption_id"), str):
                 raise BridgeError("invalid_request", "An interruption id is required")
-            await self.interruption_end(request["interruption_id"], **options)
+            record = self.sessions and self.sessions.interruptions.get(request["interruption_id"])
+            if not record or record["owner"] == "home_assistant":
+                await self.interruption_end(request["interruption_id"], **options)
+            # Clients can read every id, but one of a component is as unknown here as a made-up one.
             return {}
         if command in UPDATE_COMMANDS:
             return await self.update_command(request)
+        if command == "search_results":
+            return await self.search_results(request)
         if command == "diagnostics":
             if request.keys() - {"id", "command"}:
                 raise BridgeError("invalid_request", "Unexpected command arguments")
@@ -876,7 +917,11 @@ class Bridge:
         data = None
         entry = None
         try:
-            data = json.loads(payload)
+            try:
+                data = json.loads(payload)
+            except (ValueError, RecursionError) as exc:
+                # Not only JSONDecodeError: a number of thousands of digits, and deep nesting.
+                raise BridgeError("invalid_request", "Expected a JSON object") from exc
             if not isinstance(data, dict):
                 raise BridgeError("invalid_request", "Expected an object")
             request_id = data.get("id")
@@ -895,12 +940,12 @@ class Bridge:
                 raise BridgeError("invalid_request", "Request ID reused with different data")
             result = await self.execute(data)
             response = {"type": "result", "id": request_id, "ok": True, "result": result}
-        except (json.JSONDecodeError, BridgeError) as exc:
+        except BridgeError as exc:
             response = {
                 "type": "result",
                 "id": request_id,
                 "ok": False,
-                "error": {"code": getattr(exc, "code", "invalid_request"), "message": str(exc)},
+                "error": {"code": exc.code, "message": str(exc)},
             }
             if getattr(exc, "origin", None):
                 # The origin Glance refused a camera for, so the client can say which one to trust.
@@ -1100,6 +1145,8 @@ async def serve(config_path, diagnostics=None):
         mpris.follow("vacuumtube", bridge.vacuumtube)
         for hook in hooks + components:
             hook.on_change = wake.set
+            if hook in hooks:
+                hook.on_change = functools.partial(bridge.sessions.noticed, hook, wake.set)
             await hook.subscribe()
         await asyncio.gather(
             bridge.power.initialize(), bridge.audio.refresh(), mpris.initialize(), bridge.lights.refresh()
@@ -1155,7 +1202,11 @@ async def serve(config_path, diagnostics=None):
                     await bridge.check_app_volumes()
                 except Exception as exc:  # never let volumes stop state updates
                     LOG.warning("Application volumes failed: %s", type(exc).__name__)
-                if previous != significant(bridge.snapshot()):
+                # An interruption also changes between passes: it expires, or a slow read ends.
+                if (
+                    previous != significant(bridge.snapshot())
+                    or bridge.announced != bridge.sessions.listing()
+                ):
                     await bridge.notify()
                 with contextlib.suppress(TimeoutError):
                     await asyncio.wait_for(wake.wait(), FAST_POLL)

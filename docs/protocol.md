@@ -367,6 +367,26 @@ listener alone is insufficient evidence. Startup transitions can discard links,
 so the app retries the same fixed content request for a bounded 18 seconds.
 Selection acknowledgements do not guarantee successful network playback.
 
+`search_results` reads the videos of the search on screen, for a client that lets someone pick one:
+
+```json
+{"id": "r1", "command": "search_results", "app": "vacuumtube"}
+{"type": "result", "id": "r1", "ok": true, "result": {"app": "vacuumtube", "query": "cats",
+ "results": [{"video_id": "M7lc1UVf-VE", "title": "…", "channel": "…"}]}}
+```
+
+The order is the app's; open one with `open`, `content_type: video` and its `video_id`. The command only
+reads: it never launches or focuses the app or changes playback, and `Control.Execute` does not have
+it. Any other app is `unsupported`, and so is a VacuumTube whose state does not have the capability
+`search_results`, which it lists only while a search with results is on screen. The app's entry in
+`apps` repeats that capability (it is not a player command), but may be some seconds behind: the
+command reads the app itself, so just ask. Its hook command is `list_results`, without arguments,
+answering `{"query", "results"}`. The bridge passes on only the keys above and refuses with
+`invalid_response` an answer with more than 12 results, a video ID that is not 11 URL-safe
+characters, or a `query`, title or channel that is over 200 characters or has a control character
+(U+0000-U+001F, U+007F-U+009F) or a lone surrogate. Of the app's own errors only `unsupported` and
+`not_ready` keep their code, with the bridge's message; any other becomes `invalid_response`.
+
 Media includes real video ID, title, fixed-host thumbnail, state, position,
 duration and UTC observation time. Navigation `view` includes semantic kind and,
 when applicable, the actual search query or playlist ID. Capabilities negotiate
@@ -553,7 +573,8 @@ sections 1 to 6). The snapshot gains two keys:
   owner and its last `get_state` was valid: `protocol` 1, the right `component`, a known
   `state`, a boolean `ready`, `capabilities` a list of strings, and at most 16 KiB of
   JSON. Anything else counts as absent. A component that leaves the bus disappears at once.
-- `features`: `["cast", "components", "events", "interruptions", "overlay_lifecycle"]`.
+- `features`: `["cards", "cast", "components", "events", "interruption_list", "interruptions",
+  "overlay_lifecycle"]`.
 
 Both keys are new; a client that does not know them ignores them. Component state
 carries no clock, so a change in it is always pushed.
@@ -638,6 +659,72 @@ unchanged in `components.glance`.
 Camera content sent by a client must carry `sources`; only Home Assistant can make
 them (see Events, `glance_request`).
 
+### Cards
+
+`features` lists `cards` for a bridge whose `glance_show` takes `content.type` `card`: text, rows, a
+list, posters, a chart, a comparison or steps. The bridge sends it only to a Glance whose `get_state`
+has `cards` in `features`, `card_schema` 1 and the card's layout in `card_layouts`. `glance_open` takes no card, and the
+television cannot request one.
+
+A card is judged in this order, as Glance judges it:
+
+1. `schema`: another whole number than 1 is `unsupported`; missing or anything else is `invalid_request`.
+2. `layout`: a well-formed name (`[a-z0-9_]{1,64}`) that this Glance does not list, or that the bridge
+   does not know, is `unsupported`, as is any card for a Glance without `cards`; a missing `layout` or
+   anything else is `invalid_request`.
+3. The size, measured as below: above 12000 bytes is `invalid_request`.
+4. The rest: an unknown key anywhere and a value out of the bounds below are `invalid_request`.
+
+| Key | Value |
+| --- | --- |
+| `type`, `schema` | `card`, `1` |
+| `layout` | `text`, `key_value`, `list`, `poster_grid`, `chart`, `comparison`, `steps` |
+| `title` | 1 to 200 characters |
+| `summary` | 1 to 500 characters; optional while `state` is `ready`, else required |
+| `state` | `ready` (the default), `empty`, `offline`, `error` |
+| `items` | `ready`: 1 to 24 (`poster_grid` and `comparison`: 12); any other state: left out or `[]` |
+| `page_size` | 1 to 8, whole; optional |
+| `expires` | 5 to 3600, whole seconds; required when an item or action has a `ref` |
+| `actions` | up to 4 of `{"label": 1 to 40 characters, "ref"}`; optional |
+| `columns` | `comparison` only, and required there: 2 to 4 texts of 1 to 64 characters |
+| `unit` | `chart` only: 1 to 16 characters; optional |
+
+| Layout | Item (`?`: optional; the numbers are characters) |
+| --- | --- |
+| `text` | `text` 1 to 600 |
+| `key_value` | `label` 1 to 64, `value` 1 to 120 (text), `unit`? 1 to 16 |
+| `list` | `label` 1 to 120, `detail`? 1 to 160, `ref`? |
+| `poster_grid` | `label` 1 to 120, `detail`? 1 to 80, `image`? a URL of at most 1024, `ref`? |
+| `chart` | `label` 1 to 32, `value` a number from -1e308 to 1e308 |
+| `comparison` | `label` 1 to 64, `values` one text of 0 to 64 per column |
+| `steps` | `text` 1 to 400, `detail`? 1 to 160 |
+
+A `ref` is 22 characters of `[A-Za-z0-9_-]`, made by the client; the bridge does not know what it
+stands for. Whole numbers may be written with a fraction of zero (`6.0`); `true` and `false` are never
+numbers. No text, `image` included, has a control character (U+0000-U+001F, U+007F-U+009F; so no line
+break) or a lone surrogate. Lengths count characters (Unicode code points), so 120 emoji fit in 120.
+
+The size is the UTF-8 length of the card as compact JSON: no spaces, other scripts written as themselves,
+only `"` and `\` escaped. A number counts by its value, however the message spells it: a whole number
+below 2^53 in magnitude as its digits (and a `-`; `1.0` is one byte, `-0.0` is `0`), any other number as
+24 bytes. This is a measure only: the card is not rewritten.
+
+An `image` is an `http` or `https` URL in ASCII, without spaces or any of ``" < > \ ^ ` { | }``, with two
+hex digits after every `%`, and without `@` before the path. Its host is one of:
+
+- a name of at most 253 characters, a final dot included. Its labels are 1 to 63 letters, digits, `_` or
+  `-`, without a `-` at either end; one final dot is allowed;
+- an IPv4 address. A host whose last label is digits only is always read as one, so `192.168.1.999` and
+  `1.2.3.4.` are refused;
+- an IPv6 address in brackets, without a zone (`%` in the brackets).
+
+The port, if any, is 1 to 65535; an empty one (`https://host:/x`) counts as none. Any other `image` is
+`invalid_request`. The bridge does not check that Glance trusts the origin; Glance shows a text tile when
+it does not.
+
+What passes reaches Glance unchanged. A WebSocket message to the bridge is at most 16 KiB as sent, so a
+client sends such text as UTF-8 rather than as `\u` escapes, which can triple its size.
+
 Voice timers need no bridge command or event of their own. Home Assistant keeps the timers of
 the television's device and tells Assist about them over Assist's own Home Assistant
 connection; Assist finds the television's device by the bridge's `device_id`, which it reads
@@ -715,6 +802,76 @@ it began. A hold is *settled* once the player is paused with the same content, w
 the bridge paused it or the application paused itself (Stremio TV pauses when it loses
 focus); settling records the ordinary receipt.
 
+A film the viewer pauses around the beginning stays paused, except in the cases listed below. A pause is
+undone at `End` only when one of these holds:
+
+- The bridge made it: its last reading before that said playing, and it sent the pause within half a second
+  of asking for that reading (after a slower answer it asks once more).
+- The player paused by itself after `Begin` or `Guard` was answered: a reading the bridge asked for after
+  it sent the answer said that it was still playing. Callers show a surface that takes the keyboard only
+  after the answer, so an application cannot lose the focus to it earlier. The bridge asks the players it
+  holds and has not paused as soon as the answer is out, also while a launch or another player keeps it
+  busy.
+
+A reading is what the application reports, which may be older than the question (table below). Where an
+application with a control hook also has an MPRIS player, that player is a second witness, and only against
+the bridge: once it has announced a pause, the hook's "playing" proves nothing, and once it announces that
+the film plays again, the film is the viewer's.
+
+Any other pause counts as the viewer's: the player is not held, and nothing starts it (an open audio device
+is still closed for `release_audio`). A pause sent through the bridge (`pause`, `pause_active`,
+`pause_all`) is the viewer's too, also while it or `Begin` waits for a launch, when the launch has only just
+started the film, and for 2 seconds after an application accepted it without pausing yet.
+
+An interruption also takes over every player that another one has paused, also when the player pauses while
+it begins, so that ending the other one does not start it.
+
+What remains depends on how soon the bridge learns what the viewer did in the application itself:
+
+| Application | A pause is known to the bridge |
+| --- | --- |
+| Stremio TV | once its page has published it, which it does at the change |
+| VacuumTube with its MPRIS player | once that player has announced it; the control socket alone trails by up to 1 second |
+| VacuumTube without one | up to 1 second later (it publishes its state once a second) |
+| Flimmer, which has no MPRIS player | up to 0.5 seconds later (it publishes its state twice a second) |
+| Any other MPRIS player | once it reports it |
+
+These delays were read from the applications' source code; they have not been measured on a television. An
+application that is busy or hangs takes longer, and the bridge cannot tell. In these cases a film the viewer paused is played at `End`:
+
+- **Just before the bridge's pause, or before the answer:** the viewer pauses in the application, and the
+  bridge does not know yet when it sends its own pause, or when it reads the player after the answer. This
+  is the time in the table plus one round trip. The bridge limits the time between its question and the
+  sending of its pause to half a second; it does not limit how long the application then takes to act on
+  it, and a viewer's pause that the application handles first is taken for the bridge's.
+- **After the answer**, a viewer's pause that reaches the application directly looks like a pause of its own.
+  This concerns a `Guard`, and a `Begin` whose own pause is still waiting (for a launch, up to 25 seconds)
+  or was refused.
+- **After the bridge's pause**, a viewer who plays and pauses again before the bridge has seen it play. Where
+  an MPRIS player announces both, they count, also when the bridge hung meanwhile. Stremio TV announces the
+  change on its control interface too, and the bridge reads it at once: one round trip, or as long as the
+  bridge hangs, if its MPRIS player is missing. Flimmer: up to 0.5 seconds and that round trip, or as long
+  as the bridge hangs. VacuumTube without its MPRIS player: up to 1 second and the 2 seconds between two
+  readings, longer behind a slow command.
+
+The price is that some films stay paused although the viewer did not pause them:
+
+- **A caller whose own deadline passes without an answer** and that shows its surface: an application that
+  then pauses itself stays paused, also when the late answer is adopted and ended.
+- An application that pauses itself before it has answered the reading that follows the answer, or that did
+  not answer it.
+- A film that the bridge paused although two answers in a row took more than half a second. After a plain
+  `Begin` that was answered before that pause, the reading after the answer usually still counts; with
+  `release_audio`, whose answer waits for the pause, the film stays paused.
+- An application whose MPRIS player says paused, or announces late that it plays, while its hook says
+  playing: for example when an interruption begins right after another one ended, before VacuumTube's player
+  has announced the play. An application with a second MPRIS player that stays paused is not resumed at all;
+  the bridge cannot tell which of them shows the film, so it does not let one that plays outweigh one that
+  is paused.
+
+When the bridge leaves a player paused at `End` that the interruption held, it writes one line to the journal
+with the application, the owner and the reason, and no title.
+
 Ending an interruption resumes a player only if its receipt still exists, its content
 is unchanged, it is still paused, and no other interruption holds it. A player the user
 resumed, stopped, changed or commanded meanwhile is left alone, and its receipt is
@@ -734,6 +891,12 @@ option `resume` (boolean):
   say; after 6 hours it counts too. Only the interruption that ends is asked: `false` given to `Begin`
   does nothing if its `End` says `true`.
 
+At most 64 interruptions run at a time, of all owners together, and at most 16 of them of
+`home_assistant`, so that a client cannot take the room of the television's own components. One more
+is refused and pauses nothing: `busy` over the WebSocket and MQTT, the D-Bus error
+`org.bigscreen.Bridge.Error.Busy` for `Begin` and `Guard`. Trying again without options does not help;
+there is room once one has ended or expired (when `home_assistant` has 16, one of its own).
+
 Interruptions live in memory: a bridge restart forgets them and resumes nothing.
 The updater restarts the bridge only while nothing plays, so a player paused by an
 interruption at that moment stays paused.
@@ -746,13 +909,29 @@ WebSocket commands, for Home Assistant (the owner is always `home_assistant`):
 - `{"id", "command": "interrupt_begin", "reason"?, "release_audio": true, "resume"?}` →
   `{"interruption_id", "players": [...]}` (below).
 - `{"id", "command": "interrupt_end", "interruption_id", "resume"?}` → `{}`. An unknown id does
-  nothing. `id` stays the request's own id.
+  nothing, and so does the id of an interruption that `home_assistant` does not own: a client can
+  read those in the snapshot but not end them. `id` stays the request's own id.
 
 A Home Assistant interruption ends only by `interrupt_end` or after 6 hours; a dropped
 WebSocket does not end it, so a network fault never resumes a film.
 
 Players paused for an interruption appear in the snapshot's existing `paused_by_bridge`
 list, like any other pause the bridge made.
+
+The snapshot also lists the interruptions themselves, for a bridge whose `features` have
+`interruption_list`. The key is new; a client that does not know it ignores it:
+
+```json
+"interruptions": [{"id": "…", "owner": "assist", "reason": "assist_speech", "players": ["app:stremio"],
+                   "resume": true, "release_audio": true, "released": {"app:stremio": true}}]
+```
+
+The rows are those of `List` (see "Local command and request interfaces"): `resume` only if it was
+given at the start, `release_audio` and `released` only for one that asked for the sound. The list is
+empty while nothing interrupts. Clients get a new state when an interruption begins, ends or expires,
+and when its players or a `released` value change. One whose pausing outlasts the answer to its
+`Begin` is announced at once, and again when the pausing is done. `reason` is the caller's own text and
+reaches every client, and the MQTT `state` topic where MQTT is on.
 
 ### Asking for the sound
 
@@ -794,13 +973,13 @@ Three more interfaces sit at `/org/bigscreen/Bridge` on the name `org.bigscreen.
 | Interface | Member | |
 | --- | --- | --- |
 | `org.bigscreen.Bridge.Interruptions` | `Begin(s owner, s reason) → s id` | pause what plays |
-| | `Guard(s owner, s reason) → s id` | pause nothing; resume what paused itself meanwhile |
+| | `Guard(s owner, s reason) → s id` | pause nothing; resume what paused itself after the answer |
 | | `Begin(s owner, s reason, s options) → s result` | `options` `{"release_audio": true}`: also free the audio device; `{"resume": false}`: leave its players paused however it ends |
 | | `End(s id)` | end it, resuming per the rules above |
 | | `End(s id, s options)` | `options` `{"resume": false}`: leave its players paused |
 | | `List() → s` | JSON `[{"id", "owner", "reason", "players": [...]}]` |
 | `org.bigscreen.Bridge.Control` | `Execute(s request) → s reply` | allow-listed commands |
-| `org.bigscreen.Bridge.Requests` | `Glance(s request) → s reply` | a camera request for Home Assistant |
+| `org.bigscreen.Bridge.Requests` | `Glance(s request) → s reply` | a camera request or a card selection for Home Assistant |
 
 `Begin` and `Guard` take an `owner` of `glance`, `ambient`, `assist` or `cast` (else the D-Bus
 error `org.bigscreen.Bridge.Error.InvalidOwner`) whose name is on the bus (else
@@ -809,7 +988,9 @@ error `org.bigscreen.Bridge.Error.InvalidOwner`) whose name is on the bus (else
 is busy; `End` waits for the pausing to finish first. When the owner's name leaves the
 bus, its interruptions end as if the plain `End` was called, so a component that crashes never
 leaves the TV paused, unless it gave `Begin` `{"resume": false}`. A component calls `Begin` before
-it shows a surface that takes the keyboard and `End` after it has given the keyboard back.
+it shows a surface that takes the keyboard, waits for the answer, and calls `End` after it has given
+the keyboard back. An application that pauses itself before the answer is not resumed. That includes a
+caller that stopped waiting and showed its surface without one.
 
 D-Bus has no optional arguments, so the forms with options are the same members with one more
 string argument, a JSON object (at most 16 KiB; any other key or type is
@@ -844,10 +1025,24 @@ like a WebSocket session's (a repeated id returns the first reply).
 
 `Requests.Glance` takes `{"request_id", "command": "show" | "open", "arguments"}` for
 camera content that names an `entity` and has no `sources` (`content.type` `camera`, or
-the `camera` and `cameras` experiences); anything else is `invalid_request`. The bridge
+the `camera` and `cameras` experiences); any other `show` or `open` is `invalid_request`. The bridge
 sends it to every connected client as a `glance_request` event and answers
-`result: {"delivered": true}`, or `unavailable` when no client is connected and
-`unsupported` while Glance is not on the bus. Delivered means sent, not granted.
+`result: {"delivered": true}` when it was sent to at least one, `unavailable` when it was sent to none and
+`unsupported` while Glance is not on the bus. Delivered means sent, not granted. **Every** paired client
+with an open connection counts, also one that ignores the event, such as a remote on a phone: no client
+tells the bridge that it is Home Assistant. So `delivered` does not say that Home Assistant is connected.
+
+It also takes a selection made on a card with the remote: `{"request_id", "command": "select",
+"arguments": {"overlay_id", "ref"}}`, where `ref` is that of the chosen item or action (see Cards)
+and nothing else is allowed. It goes out as the same `glance_request` event, with the same answers;
+from a Glance that does not list `card_select` in the `features` of its `get_state` it is
+`unsupported`. The bridge does not check that the card with this `ref` is on screen. Delivered means
+sent, not played: Glance closes the card then, and nothing happens if only other clients than Home Assistant
+were connected.
+
+The bridge does not verify who on the session bus makes the request, it broadcasts a repeated
+`request_id` again, and every paired WebSocket client receives the `ref`. What protects a selection is
+the Home Assistant integration: it redeems a `ref` once, and only for the television it was made for.
 
 Both replies use the components' envelope, without `type`: `{"id", "ok": true, "result"}`
 or `{"id", "ok": false, "error": {"code", "message"}}`, with the components' closed list
@@ -938,7 +1133,10 @@ Data values are ids, types and numbers only, at most 128 characters: never title
 or anything a person said. Events are not sent over MQTT.
 
 `glance_request` (see above) is the one event a client is asked to act on: Home Assistant
-answers it with an ordinary `glance_show` or `glance_open` carrying signed sources.
+answers it with an ordinary `glance_show` or `glance_open` carrying signed sources. Its `data` is
+the request as Glance made it (`request_id`, `command`, `arguments`). With `command` `select` it is a
+selection on a card, and what the `ref` stands for is the client's to know; a client that does not
+know the command ignores it.
 
 ### An overlay's life
 

@@ -41,7 +41,7 @@ async def music_on_a_stremio_screen(coordinator, bridge, stream=True):
     """Stremio is focused and idle; Couchside's UI is closed; Sendspin plays music."""
     b, _ = bridge
     b.wm.windows = [{"id": "live", "desktop": "io.github.shreyasajj.StremioTV", "active": True}]
-    b.sessions = SimpleNamespace(players={SENDSPIN_PLAYER["id"]: SENDSPIN_PLAYER}, receipts={})
+    b.sessions = SimpleNamespace(players={SENDSPIN_PLAYER["id"]: SENDSPIN_PLAYER}, receipts={}, listing=list)
     b.sendspin = SimpleNamespace(state=dict(SENDSPIN_STATE), lines=[])
     b.audio = SimpleNamespace(state={"streams": [{"role": "sendspin", "stream_active": stream}]})
     coordinator.async_set_updated_data(await coordinator._async_update_data())
@@ -108,7 +108,7 @@ async def test_now_playing_and_sendspin_entities(coordinator, bridge):
 async def test_long_titles_and_unknown_players(coordinator, bridge):
     b, _ = bridge
     long = {**SENDSPIN_PLAYER, "app": None, "media": {"title": "x" * 300}}
-    b.sessions = SimpleNamespace(players={long["id"]: long}, receipts={})
+    b.sessions = SimpleNamespace(players={long["id"]: long}, receipts={}, listing=list)
     coordinator.async_set_updated_data(await coordinator._async_update_data())
     sensors = by_key(sensor.entities(coordinator))
     assert sensors["playing_app"].native_value == "Other player"

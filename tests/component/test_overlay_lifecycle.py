@@ -184,7 +184,15 @@ async def test_a_client_that_connects_later_reads_the_overlay_and_hears_nothing_
         first = await ws.receive_json()
         received = await frames(ws)
     assert first["type"] == "state"
-    assert first["features"] == ["cast", "components", "events", "interruptions", "overlay_lifecycle"]
+    assert first["features"] == [
+        "cards",
+        "cast",
+        "components",
+        "events",
+        "interruption_list",
+        "interruptions",
+        "overlay_lifecycle",
+    ]
     assert first["components"]["glance"]["active"]["overlay_id"] == "ov-2"
     assert first["components"]["glance"]["last_dismissed"] == last
     assert received == []
