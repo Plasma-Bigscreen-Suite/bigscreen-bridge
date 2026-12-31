@@ -4,7 +4,7 @@ The bridge is installed with install.sh into a throwaway home and updated by its
 releases served on loopback; pip fetches what the lock names from PyPI. Stand-ins only for systemd (a
 systemctl that restarts the bridge), KWin (kwin_stand_in.py) and the programs of a desktop.
 
-v0.15.3 is the last release with dbus-next, which Python 3.15 cannot import: up to Python 3.14 it runs
+v0.16.0 is the last release with dbus-next, which Python 3.15 cannot import: up to Python 3.14 it runs
 and updates itself; on 3.15 its installer stops half way, and this one has to work over what it left.
 """
 
@@ -31,8 +31,8 @@ from bigscreen_bridge import update
 from sandbox import REAL_PROGRAMS
 
 ROOT = Path(__file__).resolve().parents[2]
-OLD = "0.15.3"
-OLD_SHA256 = "6fb7139ca5349ed47ede7196312c0a4336463ba7162935904e46aa198726bc9a"
+OLD = "0.16.0"
+OLD_SHA256 = "6a98b8378c8ac8dda94fa71dadd64850e91b588c5b3bf1d95518534056f4ab41"
 OLD_URL = (
     "https://github.com/Plasma-Bigscreen-Suite/bigscreen-bridge/releases/download/"
     f"v{OLD}/bigscreen-bridge-{OLD}.tar.gz"
@@ -187,7 +187,7 @@ def television(tmp_path, private_bus, monkeypatch):
 
 
 def old_release():
-    """The archive of v0.15.3 as published, checked against the digest above."""
+    """The archive of v0.16.0 as published, checked against the digest above."""
     with urllib.request.urlopen(OLD_URL, timeout=60) as reply:
         archive = reply.read()
     assert hashlib.sha256(archive).hexdigest() == OLD_SHA256

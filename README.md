@@ -357,7 +357,7 @@ CI runs every level through the shared `python.yml`: jobs `ci` (unit, component)
 `integration` on Python 3.14 (`scripts/ci-install.sh` installs the lock and checks out the
 integration: a same-named branch, else the one in `.github/ha-integration-ref`, else `main`)
 and jobs `py312` on the TV's Python 3.12 and `py315` on Python 3.15 (unit, component and
-`tests/upgrade`, which installs v0.15.3 and updates it, fetching both from GitHub and PyPI). It requires 100% combined line
+`tests/upgrade`, which installs v0.16.0 and updates it, fetching both from GitHub and PyPI). It requires 100% combined line
 coverage of `bigscreen-bridge/src/bigscreen_bridge` over the three levels.
 
 HA contract tests use Home Assistant 2026.11.2, which needs Python 3.14.2 or later

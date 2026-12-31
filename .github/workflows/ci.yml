@@ -6,7 +6,7 @@
 #   tests/unit         pure logic;
 #   tests/component    one part of the bridge against stand-ins (session bus, HTTP, sockets),
 #                      and the installer (tests/test_install.sh, run by test_installer.py);
-#   tests/upgrade      the installed bridge updating itself from the last dbus-next release, and
+#   tests/upgrade      the installed bridge updating itself from v0.16.0 (with dbus-next), and
 #                      going back after a failed update: real virtual environments, pip and session bus;
 #   tests/integration  the Home Assistant integration (checked out by scripts/ci-install.sh)
 #                      against the real bridge; with bigscreen-status/tests/test_keys.py, the
