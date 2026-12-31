@@ -3,6 +3,7 @@
 # (`--virtual`, software rendering) running the Bigscreen shell.
 # Run privileged: docker run --privileged --cgroupns=host -v /sys/fs/cgroup:/sys/fs/cgroup:rw
 # neon-live.yml builds the same image from the live KDE neon archive.
+# The build context is the repository: docker build -f tests/integration/tv/Dockerfile --target tv .
 
 # `plasma`: the desktop libraries and shell, shared with the status-screen tests.
 FROM fedora:45@sha256:a7d72ba2745b100a3351087472e5ee7b2450af7cf331e7673007e3817612839c AS plasma
@@ -11,6 +12,37 @@ RUN dnf -y -q install --setopt=install_weak_deps=False \
       mesa-dri-drivers mesa-libEGL libglvnd-gles google-noto-sans-fonts plasma-breeze breeze-icon-theme \
       qt6-qtdeclarative \
  && dnf -q clean all
+
+# `status`: the Bridge Status key tests (bigscreen-status/tests): Qt Quick Test, KDE Bigscreen UI
+# built at the suite's pinned commit, and the bridge's runtime from the TV's hashed lock on the TV's
+# Python 3.12, for the stand-in bridge and the test against the real one (its source is mounted):
+#   docker build -f tests/integration/tv/Dockerfile --target status -t bigscreen-status-test .
+#   docker run --rm -v "$PWD/bigscreen-status:/status:ro" \
+#       -v "$PWD/bigscreen-bridge/src:/bridge-src:ro" bigscreen-status-test
+# The library is built in a stage of its own, so that the image does without the compiler, on the
+# same `qt-tests` layer, so that both have the same Qt when CI loads that layer from its cache.
+FROM plasma AS qt-tests
+RUN dnf -y -q install --setopt=install_weak_deps=False \
+      qt6-qtdeclarative-devel dbus-daemon python3.12 \
+ && dnf -q clean all
+
+FROM qt-tests AS bigscreen-ui
+COPY bigscreen-status/tests/build-bigscreen-ui.sh /tmp/build-bigscreen-ui.sh
+RUN dnf -y -q install --setopt=install_weak_deps=False \
+      qt6-qtbase-devel cmake gcc-c++ git gettext extra-cmake-modules kf6-kirigami-devel kf6-ki18n-devel \
+      kf6-kcolorscheme-devel kf6-kcoreaddons-devel kf6-kconfig-devel \
+ && dnf -q clean all \
+ && DESTDIR=/built sh /tmp/build-bigscreen-ui.sh
+
+FROM qt-tests AS status
+COPY requirements-tv.txt /tmp/requirements-tv.txt
+RUN python3.12 -m venv /opt/bridge \
+ && /opt/bridge/bin/pip install --quiet --require-hashes --only-binary :all: -r /tmp/requirements-tv.txt \
+ && useradd -m tester
+COPY --from=bigscreen-ui /built/usr /usr
+ENV BRIDGE_PYTHON=/opt/bridge/bin/python BRIDGE_SRC=/bridge-src PATH=/opt/bridge/bin:$PATH
+USER tester
+CMD ["sh", "/status/tests/run.sh"]
 
 # `tv`: systemd, audio, Flatpak, and what install.sh needs. `python3` is Python 3.12, the
 # television's, for everything that looks it up on PATH (install.sh builds the bridge's venv
@@ -28,8 +60,8 @@ RUN authselect select local --force && grep -q pam_systemd /etc/pam.d/system-aut
 RUN useradd -m -u 1000 -s /bin/bash tv \
  && (getent group render >/dev/null || groupadd -r render) && usermod -aG video,render tv \
  && mkdir -p /var/lib/systemd/linger && touch /var/lib/systemd/linger/tv
-COPY session.sh /usr/local/bin/tv-session
-COPY tv-session.service /etc/systemd/user/tv-session.service
+COPY tests/integration/tv/session.sh /usr/local/bin/tv-session
+COPY tests/integration/tv/tv-session.service /etc/systemd/user/tv-session.service
 RUN chmod 755 /usr/local/bin/tv-session && systemctl --global enable tv-session.service
 STOPSIGNAL SIGRTMIN+3
 CMD ["/sbin/init"]

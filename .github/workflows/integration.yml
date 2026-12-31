@@ -31,7 +31,8 @@ jobs:
           sum=$(curl -fsSL --retry 3 https://github.com/Plasma-Bigscreen-Suite/couchside/releases/latest/download/Couchside-x86_64.flatpak.sha256)
           echo "sha=${sum%% *}" >> "$GITHUB_OUTPUT"
       - name: Flatpak cache
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: flatpak
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/flatpak
           # One entry per Couchside release, not per run; spike.sh still reinstalls the
@@ -53,3 +54,10 @@ jobs:
       - name: Hand the Flatpak cache back to the runner user
         if: always()
         run: sudo chown -R "$(id -u):$(id -g)" "$RUNNER_TEMP/flatpak" || true
+      # Every branch restores what main saved, so only main's own runs may save.
+      - name: Save the Flatpak cache
+        if: github.ref == 'refs/heads/main' && steps.flatpak.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/flatpak
+          key: ${{ steps.flatpak.outputs.cache-primary-key }}

@@ -8,16 +8,24 @@
 #   tests/integration  the Home Assistant integration (checked out by scripts/ci-install.sh)
 #                      against the real bridge; with bigscreen-status/tests/test_keys.py, the
 #                      Bridge Status keys in a Plasma container.
-# `ci` runs all three on Python 3.14, which Home Assistant needs. Televisions run the bridge on
-# Python 3.12, so `py312` runs the unit and component levels again there. The required check is
-# `report / CI passed`.
+# `ci` and `integration` run them on Python 3.14, which Home Assistant needs. Televisions run the
+# bridge on Python 3.12, so `py312` runs the unit and component levels again there. The required
+# check is `report / CI passed`.
 name: CI
 
 on:
   push:
     branches: [main]
   pull_request:
+  # A merge queue, if one is turned on, needs the required check on its own commits.
+  merge_group:
   workflow_dispatch:
+    inputs:
+      drill:
+        description: "cold: run without any cache, as after an outage of it (drill.yml, monthly)"
+        type: choice
+        options: [none, cold]
+        default: none
 
 # Pushes to main share one group and never cancel each other, so releases are made in order;
 # pull requests get a group per ref and cancel older runs.
@@ -37,10 +45,14 @@ jobs:
       # The Home Assistant lock (hashes), the bridge, and the integration checkout; the lock
       # pins ruff with everything else, so Dependabot updates it.
       install: sh scripts/ci-install.sh
+      # Its 270 MB of downloads are half of the install. py312 installs in 10 s, so it has no cache.
+      pip-cache: ${{ inputs.drill != 'cold' }}
+      pip-cache-paths: requirements-test-ha.txt
       source: bigscreen-bridge/src/bigscreen_bridge
       unit: tests/unit
       component: tests/component
-      integration: tests/integration bigscreen-status/tests/test_keys.py
+      # One job and one install for the three that take a minute together.
+      combine-levels: lint unit component
       lint: |
         ruff check: ruff check --output-format=github bigscreen-bridge tests scripts bigscreen-status/tests/test_keys.py
         ruff format: ruff format --check bigscreen-bridge tests scripts bigscreen-status/tests/test_keys.py
@@ -54,6 +66,30 @@ jobs:
       forbid-hosts-allow: |
         .github/workflows/neon-live.yml
         tests/integration/neon/**
+      # No release job uses a cache or another job's files, and only main saves caches.
+      workflow-policy: true
+
+  # The third level of `ci`, a call of its own because only this one needs the image (python.yml
+  # would build it in every job of a call).
+  integration:
+    permissions:
+      contents: read
+    uses: shreyasajj/ci/.github/workflows/python.yml@latest
+    with:
+      python-version: "3.14"
+      install: sh scripts/ci-install.sh
+      pip-cache: ${{ inputs.drill != 'cold' }}
+      pip-cache-paths: requirements-test-ha.txt
+      source: bigscreen-bridge/src/bigscreen_bridge
+      integration: tests/integration bigscreen-status/tests/test_keys.py
+      # What the Bridge Status tests run in, from the layers the last run on main left. Without it
+      # test_keys.py builds the same image itself.
+      image-context: ${{ inputs.drill != 'cold' && '.' || '' }}
+      image-file: tests/integration/tv/Dockerfile
+      image-target: status
+      image-tag: bigscreen-status-test
+      lint: ""
+      dependency-review: false
 
   py312:
     permissions:
@@ -71,11 +107,12 @@ jobs:
       source: bigscreen-bridge/src/bigscreen_bridge
       unit: tests/unit
       component: tests/component
+      combine-levels: unit component
       lint: ""
       dependency-review: false
 
   report:
-    needs: [ci, py312]
+    needs: [ci, integration, py312]
     if: always()
     permissions:
       contents: read
@@ -112,6 +149,10 @@ jobs:
         env:
           VERSION: ${{ needs.version.outputs.version }}
         run: sh scripts/release-assets.sh "$VERSION"
+      - name: The assets are whole
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: sh scripts/check-release-assets.sh "$VERSION"
       - name: Upload
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -119,7 +160,7 @@ jobs:
           path: dist/*
           if-no-files-found: error
 
-  # The release build on its own (Run workflow): the same script as `build`, on a branch.
+  # The release build on its own (Run workflow): the same scripts as `build`, on a branch.
   # Nothing needs it and it can only read, so it never reaches `publish`.
   release-dry-run:
     if: github.event_name == 'workflow_dispatch'
@@ -135,11 +176,7 @@ jobs:
       - name: Assets
         run: sh scripts/release-assets.sh 0.0.0rc1
       - name: The assets are whole
-        run: |
-          cd dist
-          sha256sum --check SHA256SUMS
-          tar -xzOf bigscreen-bridge-0.0.0rc1.tar.gz bigscreen-bridge-0.0.0rc1/pyproject.toml \
-            | grep -x 'version = "0.0.0rc1"'
+        run: sh scripts/check-release-assets.sh 0.0.0rc1
       - name: Upload
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

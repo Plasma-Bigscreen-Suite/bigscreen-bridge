@@ -32,7 +32,7 @@ cleanup() { docker rm -f "$name" >/dev/null 2>&1 || true; }
 trap 'status=$?; [ "$status" -eq 0 ] || dump; cleanup' EXIT
 
 step "build image"
-docker build -q -t "$image" -f "${TV_DOCKERFILE:-$here/tv/Dockerfile}" --target tv "$here/tv"
+docker build -q -t "$image" -f "${TV_DOCKERFILE:-$here/tv/Dockerfile}" --target tv "$here/../.."
 sh "$here/build-release.sh" /opt/release >/dev/null
 
 step "start the TV"
