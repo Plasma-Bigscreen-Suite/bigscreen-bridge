@@ -1,7 +1,7 @@
 # .github/dependabot.yml: weekly grouped updates of the pip dependencies and of the pinned
-# GitHub Actions (the shreyasajj/ci workflows are used at @latest and need no updates). Every
-# update is auto-merged once CI passes (templates/callers/automerge.yml). Add a directory per
-# project if dependencies live elsewhere.
+# GitHub Actions (the shreyasajj/ci workflows are used at @latest and need no updates), and
+# monthly ones of the test containers' image. Every update is auto-merged once CI passes
+# (templates/callers/automerge.yml). Add a directory per project if dependencies live elsewhere.
 version: 2
 updates:
   - package-ecosystem: github-actions
@@ -16,6 +16,19 @@ updates:
         patterns: ["*"]
     commit-message:
       prefix: fix(deps)
+
+  # The Fedora image the Plasma containers are built from, pinned by digest. Tests only, and every
+  # merge is a release, so once a month. The next Fedora is chosen by hand: its tag exists, for
+  # the development version, long before its release, and these updates merge by themselves.
+  - package-ecosystem: docker
+    directory: /tests/integration/tv
+    schedule:
+      interval: monthly
+    ignore:
+      - dependency-name: fedora
+        update-types: ["version-update:semver-major"]
+    commit-message:
+      prefix: ci(deps)
 
   - package-ecosystem: pip
     directory: /

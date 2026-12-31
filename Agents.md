@@ -165,9 +165,9 @@ For every stage, specify which repository files need modification and which capa
 Start by producing a repository-by-repository implementation map. Do not invent existing APIs or claim that unimplemented features already work.
 ## Repository rules
 
-CI comes from https://github.com/shreyasajj/ci (`.github/workflows/ci.yml`): two calls of the
-shared `python.yml`, `ci` (Python 3.14: lint, unit, component, integration) and `py312` (the
-TV's Python: unit, component). Put a new test in the level it belongs to (`tests/unit`,
+CI comes from https://github.com/shreyasajj/ci (`.github/workflows/ci.yml`): three calls of the
+shared `python.yml`, one job each: `ci` (Python 3.14: lint, unit, component), `integration` (Python
+3.14, with the Plasma image) and `py312` (the TV's Python: unit, component). Put a new test in the level it belongs to (`tests/unit`,
 `tests/component`, `tests/integration`) rather than adding a job. The required check is
 `report / CI passed` (100% combined line coverage), and every push to `main` that passes it is
 released.

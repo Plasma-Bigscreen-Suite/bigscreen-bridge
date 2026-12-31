@@ -21,7 +21,7 @@ jobs:
       contents: read
     env:
       TV_DOCKERFILE: tests/integration/neon/Dockerfile
-      STATUS_DOCKERFILE: tests/integration/neon/status.Dockerfile
+      CI_IMAGE: bigscreen-status-test
     steps:
       - name: Archive
         id: archive
@@ -40,9 +40,8 @@ jobs:
       - name: Images from the neon archive
         id: images
         run: |
-          docker build -f "$TV_DOCKERFILE" --target plasma -t bigscreen-plasma tests/integration/tv
-          docker build -f "$TV_DOCKERFILE" --target tv -t bigscreen-tv:test tests/integration/tv
-          docker build -f "$STATUS_DOCKERFILE" --build-context repo=. -t bigscreen-status-test bigscreen-status/tests
+          docker build -f "$TV_DOCKERFILE" --target tv -t bigscreen-tv:test .
+          docker build -f "$TV_DOCKERFILE" --target status -t "$CI_IMAGE" .
       - name: Set up Python
         uses: shreyasajj/ci/actions/python-setup@latest
         with:

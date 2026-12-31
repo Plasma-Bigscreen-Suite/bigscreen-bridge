@@ -352,8 +352,8 @@ at another checkout). A bare `pytest` collects all three. The Bridge Status key 
 level in CI; it builds KDE Bigscreen UI, which the screen needs and the bridge does not, at the
 suite's pinned commit inside its container ([bigscreen-status/README.md](bigscreen-status/README.md#tests)).
 
-CI runs every level through the shared `python.yml`: job `ci` on Python 3.14 (unit,
-component, integration; `scripts/ci-install.sh` installs the lock and checks out the
+CI runs every level through the shared `python.yml`: jobs `ci` (unit, component) and
+`integration` on Python 3.14 (`scripts/ci-install.sh` installs the lock and checks out the
 integration: a same-named branch, else the one in `.github/ha-integration-ref`, else `main`)
 and job `py312` on the TV's Python 3.12 (unit, component). It requires 100% combined line
 coverage of `bigscreen-bridge/src/bigscreen_bridge` over the three levels.

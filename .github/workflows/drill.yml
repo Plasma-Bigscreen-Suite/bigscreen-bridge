@@ -1,0 +1,24 @@
+# Once a month, CI on main without its caches: the image, its Fedora packages and pip's downloads
+# come from their sources, so a cache never hides that they no longer do. A run started this way
+# never releases (`version` in ci.yml needs a push). Reports only; never a required check.
+name: Drill
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "30 3 2 * *"
+
+permissions: {}
+
+jobs:
+  cold:
+    name: Start CI without caches
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - name: Start
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run ci.yml --repo "$GITHUB_REPOSITORY" --ref main -f drill=cold
