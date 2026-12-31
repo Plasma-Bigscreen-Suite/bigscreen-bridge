@@ -224,7 +224,7 @@ def private_session_bus(monkeypatch):
 
 def serve_status(address, read, ready, stop):
     """The bridge's real StatusInterface, exported on `address` from a thread of its own."""
-    from dbus_next.aio import MessageBus
+    from dbus_fast.aio import MessageBus
 
     async def main():
         bus = await MessageBus(bus_address=address).connect()
@@ -254,7 +254,7 @@ def test_read_status_asks_the_bridge_on_the_session_bus(private_session_bus):
 
 def test_read_status_without_the_bridge_raises(private_session_bus):
     # run() treats any failure here as "nothing to interrupt".
-    from dbus_next.errors import DBusError
+    from dbus_fast.errors import DBusError
 
     assert os.environ["DBUS_SESSION_BUS_ADDRESS"] == private_session_bus
     with pytest.raises(DBusError, match=r"org\.bigscreen\.Bridge"):

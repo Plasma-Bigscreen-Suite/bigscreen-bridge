@@ -18,8 +18,8 @@ import copy
 import json
 from pathlib import Path
 
-from dbus_next.aio import MessageBus
-from dbus_next.service import ServiceInterface, method, signal
+from dbus_fast.aio import MessageBus
+from dbus_fast.service import ServiceInterface, method, signal
 
 PATH = "/org/bigscreen/Bridge"
 STATES = json.loads((Path(__file__).parent / "update_states.json").read_text())

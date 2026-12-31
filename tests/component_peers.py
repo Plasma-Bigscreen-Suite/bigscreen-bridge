@@ -10,8 +10,8 @@ import json
 import subprocess
 
 import pytest
-from dbus_next.aio import MessageBus
-from dbus_next.service import ServiceInterface, method, signal
+from dbus_fast.aio import MessageBus
+from dbus_fast.service import ServiceInterface, method, signal
 
 CONFIG = """<!DOCTYPE busconfig PUBLIC "-//freedesktop//DTD D-Bus Bus Configuration 1.0//EN"
  "http://www.freedesktop.org/standards/dbus/1.0/busconfig.dtd">
@@ -168,11 +168,19 @@ def private_bus(tmp_path):
 
 
 async def close(connection):
-    """Disconnect and close the socket, which dbus-next only shuts down."""
+    """Disconnect and wait until the library has closed the socket."""
     connection.disconnect()
     await asyncio.wait_for(connection.wait_for_disconnect(), 5)
-    connection._stream.close()
-    connection._sock.close()
+
+
+def hang(connection):
+    """Stop reading from the bus, as a bridge that hangs does; call the result to go on."""
+    loop = asyncio.get_running_loop()
+    descriptor = connection._fd
+    reader = loop._selector.get_key(descriptor).data[0]
+    callback, arguments = reader._callback, reader._args  # removing it forgets them
+    loop.remove_reader(descriptor)
+    return lambda: loop.add_reader(descriptor, callback, *arguments)
 
 
 @pytest.fixture

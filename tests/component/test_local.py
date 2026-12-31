@@ -18,8 +18,9 @@ from bigscreen_bridge.sessions import SessionController
 from bigscreen_bridge.status import PATH
 from bigscreen_bridge.stremio import StremioHook
 from component_peers import CARDS, close, state_of, until
-from dbus_next import Message, MessageType
-from dbus_next.aio import MessageBus
+from dbus_fast import Message, MessageType
+from dbus_fast.aio import MessageBus
+from dbus_fast.constants import MessageFlag
 from test_release_audio import FakeStremio
 from test_sessions import Registry
 
@@ -43,7 +44,7 @@ async def local(bridge, bus, private_bus):
     await b.sessions.observe()
     listing = b.sessions.listing
     interruptions = InterruptionsInterface(b.interruption_begin, b.interruption_end, listing, b.owned)
-    bus.export(PATH, interruptions)
+    interruptions.export(bus, PATH)
     bus.export(PATH, ControlInterface(b.local))
     bus.export(PATH, RequestsInterface(b.glance_request))
     await bus.request_name(BRIDGE)
@@ -116,6 +117,41 @@ async def test_begin_from_an_owner_that_is_not_on_the_bus_is_an_error(local, pee
     reply = await call("Interruptions", "Begin", "glance", "r" * 129)
     assert reply.error_name == "org.freedesktop.DBus.Error.InvalidArgs"
     assert b.sessions.interruptions == {} and b.sessions.mpris.calls == []
+
+
+async def test_a_call_with_options_that_fails_unexpectedly_is_answered(local, peers, monkeypatch, caplog):
+    b, _, call = local
+    await start(b, peers, "glance")
+
+    async def broken(*args, **kwargs):
+        raise RuntimeError("private detail")
+
+    monkeypatch.setattr(b.sessions, "end", broken)
+    reply = await call("Interruptions", "End", "some-id", "{}")
+    assert reply.message_type == MessageType.ERROR and reply.body == ["RuntimeError"]
+    assert "End with options failed" in caplog.text
+
+
+async def test_options_work_without_an_interface_and_without_a_reply(local, private_bus, peers):
+    """D-Bus lets a caller leave out the interface, and say that it does not want an answer."""
+    b, _, _ = local
+    await start(b, peers, "glance")
+    caller = await MessageBus(bus_address=private_bus).connect()
+    begin = Message(
+        destination=BRIDGE, path=PATH, member="Begin", signature="sss", body=["glance", "camera", "{}"]
+    )
+    interruption = json.loads((await caller.call(begin)).body[0])["interruption_id"]
+    answers = []
+    caller.add_message_handler(lambda message: answers.append(message) if message.reply_serial else None)
+    end = Message(
+        destination=BRIDGE, path=PATH, interface=f"{BRIDGE}.Interruptions", member="End",
+        flags=MessageFlag.NO_REPLY_EXPECTED, signature="ss", body=[interruption, "{}"],
+    )  # fmt: skip
+    await caller.send(end)
+    await until(lambda: b.sessions.interruptions == {})
+    await asyncio.sleep(0.05)
+    assert answers == []
+    await close(caller)
 
 
 async def test_begin_end_and_list_over_the_bus(local, peers):

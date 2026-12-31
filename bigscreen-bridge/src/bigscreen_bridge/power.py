@@ -6,7 +6,7 @@ import shutil
 import time
 from pathlib import Path
 
-from dbus_next import MessageType
+from dbus_fast import MessageType
 
 from .adapters import BridgeError
 from .runtime_io import call, desktop_environment, properties, run

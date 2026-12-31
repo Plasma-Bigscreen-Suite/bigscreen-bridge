@@ -21,7 +21,7 @@ from bigscreen_bridge.audio import AudioManager, identify_app, process_app_id
 from bigscreen_bridge.power import PowerManager, network_inventory
 from bigscreen_bridge.sendspin import SendspinMonitor
 from bigscreen_bridge.speaker_hold import SpeakerHold
-from dbus_next import MessageType, Variant
+from dbus_fast import MessageType, Variant
 
 # --- audio ------------------------------------------------------------------------------
 
@@ -300,7 +300,7 @@ async def test_lock_screen():
 
 
 async def test_prepare_for_sleep_signal_from_logind_only():
-    from dbus_next import Message
+    from dbus_fast import Message
 
     seen = []
     manager = power(changed=lambda: seen.append(manager.state["system_state"]))

@@ -22,8 +22,8 @@ import wave
 from pathlib import Path
 
 import aiohttp
-from dbus_next import Message, MessageType
-from dbus_next.aio import MessageBus
+from dbus_fast import Message, MessageType
+from dbus_fast.aio import MessageBus
 
 MPRIS = "org.mpris.MediaPlayer2"
 VIDEO = "M7lc1UVf-VE"  # YouTube's public embed test video

@@ -22,11 +22,11 @@ from bigscreen_bridge.mpris import PLAYER, ROOT, MprisRegistry
 from bigscreen_bridge.sessions import SessionController
 from bigscreen_bridge.stremio import BUS_NAME, OBJECT_PATH, StremioHook
 from bigscreen_bridge.vacuumtube import VacuumTubeHook
-from component_peers import close, until
-from dbus_next import Message, MessageType, Variant
-from dbus_next.aio import MessageBus
-from dbus_next.constants import PropertyAccess
-from dbus_next.service import ServiceInterface, dbus_property, method, signal
+from component_peers import close, hang, until
+from dbus_fast import Message, MessageType, Variant
+from dbus_fast.aio import MessageBus
+from dbus_fast.constants import PropertyAccess
+from dbus_fast.service import ServiceInterface, dbus_property, method, signal
 from test_local import execute, local, start  # noqa: F401  (`local` is a fixture)
 
 TAKE = '{"release_audio": true, "resume": true}'
@@ -186,8 +186,7 @@ async def test_a_film_the_viewer_pauses_while_the_bridge_hangs_stays_paused(
     watching, bus, paused, member, options
 ):
     b, film, call = watching
-    loop = asyncio.get_running_loop()
-    loop.remove_reader(bus._fd)  # the bridge hangs
+    resume = hang(bus)  # the bridge hangs
     if paused == "before":
         film.change("paused")
         await asyncio.sleep(0.05)
@@ -197,7 +196,7 @@ async def test_a_film_the_viewer_pauses_while_the_bridge_hangs_stays_paused(
         film.change("paused")
         await asyncio.sleep(0.05)
     assert not begin.done() and film.calls == []
-    loop.add_reader(bus._fd, bus._message_reader)  # and goes on
+    resume()  # and goes on
     reply = await begin
     # A film that is paused already is only told to close its output.
     closed = ["pause"] if options and isinstance(film, HookFilm) else []
@@ -210,11 +209,10 @@ async def test_a_film_the_viewer_pauses_while_the_bridge_hangs_stays_paused(
 
 async def test_a_film_that_plays_through_a_hang_is_paused_and_resumed(watching, bus):
     _, film, call = watching
-    loop = asyncio.get_running_loop()
-    loop.remove_reader(bus._fd)
+    resume = hang(bus)
     begin = asyncio.create_task(call("Interruptions", "Begin", "glance", "glance_fullscreen", TAKE))
     await asyncio.sleep(0.05)
-    loop.add_reader(bus._fd, bus._message_reader)
+    resume()
     await call("Interruptions", "End", interruption(await begin))
     assert film.calls == ["pause", "play"] and film.playback == "playing"
 
@@ -424,13 +422,12 @@ async def beginning(sessions, how):
 async def test_a_pause_that_only_the_mpris_player_shows_is_the_viewers(tube, bus, how, hangs):
     """The control socket still says playing when the bridge asks, before and after the answer."""
     sessions, film, _ = tube
-    loop = asyncio.get_running_loop()
     if hangs:
-        loop.remove_reader(bus._fd)
+        resume = hang(bus)
     film.change("paused")
     await asyncio.sleep(0.05)
     if hangs:
-        loop.add_reader(bus._fd, bus._message_reader)
+        resume()
     interruption = await beginning(sessions, how)
     await asyncio.sleep(0.05)
     film.publish()
@@ -464,18 +461,17 @@ async def test_a_pause_announced_during_the_read_right_before_the_bridges_own_is
 async def test_a_film_played_and_paused_between_two_publications_is_the_viewers(tube, bus, hangs, again):
     """After the bridge's pause; the control socket says paused all the time. `again`: for a second one."""
     sessions, film, _ = tube
-    loop = asyncio.get_running_loop()
     interruptions = [await sessions.begin("glance", "camera")]
     if again:
         interruptions.append(await sessions.begin("assist", "speech"))
     await asyncio.sleep(0.05)
     if hangs:
-        loop.remove_reader(bus._fd)
+        resume = hang(bus)
     film.change("playing")
     film.change("paused")
     await asyncio.sleep(0.05)
     if hangs:
-        loop.add_reader(bus._fd, bus._message_reader)
+        resume()
         await asyncio.sleep(0.05)
     for interruption in interruptions:
         await sessions.end(interruption)

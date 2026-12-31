@@ -7,10 +7,10 @@ import tempfile
 import uuid
 from pathlib import Path
 
-from dbus_next import Message, MessageType
-from dbus_next.aio import MessageBus
-from dbus_next.constants import NameFlag, RequestNameReply
-from dbus_next.service import ServiceInterface, method
+from dbus_fast import Message, MessageType
+from dbus_fast.aio import MessageBus
+from dbus_fast.constants import NameFlag, RequestNameReply
+from dbus_fast.service import ServiceInterface, method
 
 from .adapters import BridgeError
 from .diagnostics import NULL

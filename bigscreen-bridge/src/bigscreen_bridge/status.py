@@ -19,7 +19,7 @@ import asyncio
 import logging
 import time
 
-from dbus_next.service import ServiceInterface, method, signal
+from dbus_fast.service import ServiceInterface, method, signal
 
 LOG = logging.getLogger(__name__)
 INTERFACE = "org.bigscreen.Bridge.Status"

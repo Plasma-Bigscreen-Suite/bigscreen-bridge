@@ -16,7 +16,7 @@ import uuid
 from pathlib import Path
 from typing import ClassVar
 
-from dbus_next import Message, MessageType
+from dbus_fast import Message, MessageType
 
 from .adapters import BridgeError
 from .component_commands import refused_origin

@@ -10,7 +10,7 @@ from bigscreen_bridge.flimmer import FlimmerHook
 from bigscreen_bridge.server import ADAPTERS
 from bigscreen_bridge.sessions import SessionController
 from bigscreen_bridge.stremio import BUS_NAME, OBJECT_PATH, StremioHook
-from dbus_next import MessageType
+from dbus_fast import MessageType
 
 
 def signal(**fields):

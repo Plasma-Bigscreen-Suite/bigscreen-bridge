@@ -13,6 +13,8 @@ import subprocess
 import time
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).resolve().parents[2]
 FILES = (
     "tst_live.qml",
@@ -43,7 +45,18 @@ def docker(*args, timeout=1500):
     return result.stdout
 
 
-def test_every_bridge_status_key_works_against_a_stand_in_bridge(capfd):
+@pytest.mark.parametrize(
+    "version,venv",
+    [
+        ("3.12", "/opt/bridge"),
+        pytest.param(
+            "3.15",
+            "/opt/bridge-fedora",
+            marks=pytest.mark.skipif("neon" in os.environ.get("TV_DOCKERFILE", ""), reason="Fedora's Python"),
+        ),
+    ],
+)
+def test_every_bridge_status_key_works_against_a_stand_in_bridge(capfd, version, venv):
     def timed(what, *args):
         """docker(), with its duration in the log, where pytest hides the rest of a passing test."""
         started = time.monotonic()
@@ -58,8 +71,10 @@ def test_every_bridge_status_key_works_against_a_stand_in_bridge(capfd):
         "run", "--rm",
         "-v", f"{ROOT / 'bigscreen-status'}:/status:ro",
         "-v", f"{ROOT / 'bigscreen-bridge/src'}:/bridge-src:ro",
+        "-e", f"BRIDGE_PYTHON={venv}/bin/python",
         image(timed),
     )  # fmt: skip
+    assert f"The bridge's side: Python {version}." in output, output
     for name in FILES:
         assert f"ok   {name}" in output, output
     assert "ok   self-test with the library exits 0" in output, output

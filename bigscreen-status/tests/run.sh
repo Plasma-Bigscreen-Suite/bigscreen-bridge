@@ -9,8 +9,8 @@
 # then the self-test (`qml6 main.qml -- --self-test`): 0 with the library, 1 without; and --shot.
 # A file passes only if every one of its test functions ran and passed.
 # Needs qmltestrunner, qml6, Plasma's QML modules, KDE Bigscreen UI (org.kde.bigscreen.ui:
-# installed with Qt, or on QML_IMPORT_PATH, which is passed on) and python3-dbus-next
-# (see tests/integration/tv/Dockerfile).
+# installed with Qt, or on QML_IMPORT_PATH, which is passed on) and, as BRIDGE_PYTHON (default:
+# python3), a Python with the bridge's dependencies (see tests/integration/tv/Dockerfile).
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 export QT_QPA_PLATFORM=offscreen QML_XHR_ALLOW_FILE_READ=1 QT_QUICK_BACKEND=software
@@ -32,6 +32,7 @@ runner=$(command -v qmltestrunner6 || command -v qmltestrunner-qt6 || command -v
 qml=$(command -v qml6 || command -v qml-qt6 || echo "$qtbin/qml")
 # An org.kde.bigscreen.ui without types, ahead of the real one wherever that is installed.
 echo "$(QT_QPA_PLATFORM=offscreen "$qml" --version 2>&1 | head -n 1); Qt's QML: $("$qtpaths" --query QT_INSTALL_QML 2>/dev/null || echo unknown)${QML_IMPORT_PATH:+; QML_IMPORT_PATH=$QML_IMPORT_PATH}"
+echo "The bridge's side: $("${BRIDGE_PYTHON:-python3}" --version)"
 shadow="$here/qml-shadow${QML_IMPORT_PATH:+:$QML_IMPORT_PATH}"
 status=0
 
@@ -60,7 +61,7 @@ run() { # test file, stand-in: live | no-status | none | bridge, QML_IMPORT_PATH
             done
         elif [ "$mode" != none ]; then
             flag=; [ "$mode" = no-status ] && flag=--no-status
-            python3 "$here/fake_status.py" --fixture "$here/../fixtures/healthy.json" --calls "$calls" $flag \
+            "${BRIDGE_PYTHON:-python3}" "$here/fake_status.py" --fixture "$here/../fixtures/healthy.json" --calls "$calls" $flag \
                 > /tmp/fake_status.log 2>&1 &
             fake=$!
             i=0; until [ -e "$calls.ready" ]; do

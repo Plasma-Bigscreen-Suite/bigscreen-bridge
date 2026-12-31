@@ -19,8 +19,8 @@ from datetime import datetime
 from pathlib import Path
 
 from aiohttp import web
-from dbus_next import BusType
-from dbus_next.aio import MessageBus
+from dbus_fast import BusType
+from dbus_fast.aio import MessageBus
 
 from .adapters import APPS, BridgeError
 from .app_volumes import AppVolumes
@@ -1130,12 +1130,9 @@ async def serve(config_path, diagnostics=None):
         await bridge.updates.refresh()
         mpris.changed = bridge.sessions.transition
         # Local interfaces for programs on the TV, on the same object as Status.
-        wm.bus.export(
-            STATUS_PATH,
-            InterruptionsInterface(
-                bridge.interruption_begin, bridge.interruption_end, bridge.sessions.listing, bridge.owned
-            ),
-        )
+        InterruptionsInterface(
+            bridge.interruption_begin, bridge.interruption_end, bridge.sessions.listing, bridge.owned
+        ).export(wm.bus, STATUS_PATH)
         wm.bus.export(STATUS_PATH, ControlInterface(bridge.local))
         wm.bus.export(STATUS_PATH, RequestsInterface(bridge.glance_request))
         for name, hook in bridge.components.hooks.items():

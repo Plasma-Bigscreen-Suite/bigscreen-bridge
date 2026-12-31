@@ -20,14 +20,17 @@ a paired client: only the commands in `CONTROL_COMMANDS`, with the same validati
 `Control` and `Requests` use the components' envelope (contracts section 1).
 """
 
+import asyncio
 import json
+import logging
 
-from dbus_next import DBusError
-from dbus_next.constants import ErrorType
-from dbus_next.service import ServiceInterface, method
+from dbus_fast import DBusError, Message, MessageType
+from dbus_fast.constants import ErrorType, MessageFlag
+from dbus_fast.service import ServiceInterface, method
 
 from .adapters import BridgeError
 
+LOG = logging.getLogger(__name__)
 INTERRUPTIONS = "org.bigscreen.Bridge.Interruptions"
 CONTROL = "org.bigscreen.Bridge.Control"
 REQUESTS = "org.bigscreen.Bridge.Requests"
@@ -111,6 +114,46 @@ class InterruptionsInterface(ServiceInterface):
     def __init__(self, begin, end, listing, owned):
         super().__init__(INTERRUPTIONS)
         self.begin, self.end, self.listing, self.owned = begin, end, listing, owned
+        self.answers = set()  # calls with options being answered
+
+    # D-Bus has no optional arguments, so `Begin` and `End` exist twice and the signature of the call
+    # chooses. dbus-fast finds a method by its name alone and then compares the signature, so of two
+    # with one name it answers only the last it lists, the plain form; `export` answers the forms with
+    # options before it looks.
+    def export(self, bus, path):
+        """Export on `bus` at `path`, with both forms of `Begin` and `End`."""
+        forms = {
+            ("Begin", "sss"): ("s", self._begin_with_options),
+            ("End", "ss"): ("", self._end_with_options),
+        }
+
+        async def answer(message, signature, form):
+            try:
+                result = await form(*message.body)
+                reply = Message.new_method_return(message, signature, [result] if signature else [])
+            except DBusError as exc:
+                reply = Message.new_error(message, exc.type, exc.text)
+            except Exception as exc:  # the caller must not wait for an answer that never comes
+                LOG.exception("%s with options failed", message.member)
+                reply = Message.new_error(message, ErrorType.SERVICE_ERROR, type(exc).__name__)
+            if not message.flags & MessageFlag.NO_REPLY_EXPECTED:
+                bus.send(reply)
+
+        def with_options(message):
+            if (
+                message.message_type != MessageType.METHOD_CALL
+                or message.path != path
+                or message.interface not in (INTERRUPTIONS, None)
+                or (message.member, message.signature) not in forms
+            ):
+                return None
+            task = asyncio.create_task(answer(message, *forms[message.member, message.signature]))
+            self.answers.add(task)
+            task.add_done_callback(self.answers.discard)
+            return True
+
+        bus.export(path, self)
+        bus.add_message_handler(with_options)
 
     async def _start(self, owner, reason, pause, **options):
         if owner not in COMPONENTS:
@@ -124,13 +167,18 @@ class InterruptionsInterface(ServiceInterface):
             # Not InvalidArgs: a caller would take that for an option this bridge does not know.
             raise DBusError(BUSY if exc.code == "busy" else ErrorType.INVALID_ARGS, str(exc)) from exc
 
-    # D-Bus has no optional arguments, so `Begin` and `End` exist twice and the signature of the call
-    # chooses. Introspection lists members by their Python names: the plain forms sort last, which is
-    # what a client that binds by name alone keeps.
-    @method(name="Begin")
-    async def BeginOptions(self, owner: "s", reason: "s", options: "s") -> "s":
+    async def _begin_with_options(self, owner, reason, options):
         options = parse_options(options, "release_audio", "resume")
         return json.dumps(await self._start(owner, reason, True, **options))
+
+    async def _end_with_options(self, interruption_id, options):
+        await self.end(interruption_id, **parse_options(options, "resume"))
+
+    # Introspection lists members by their Python names: the plain forms sort last, which is what a
+    # client that binds by name alone keeps, and the form dbus-fast itself answers.
+    @method(name="Begin")
+    async def BeginOptions(self, owner: "s", reason: "s", options: "s") -> "s":
+        """For introspection; `export` answers it."""
 
     @method(name="Begin")
     async def Begin_(self, owner: "s", reason: "s") -> "s":
@@ -142,7 +190,7 @@ class InterruptionsInterface(ServiceInterface):
 
     @method(name="End")
     async def EndOptions(self, interruption_id: "s", options: "s"):
-        await self.end(interruption_id, **parse_options(options, "resume"))
+        """For introspection; `export` answers it."""
 
     @method(name="End")
     async def End_(self, interruption_id: "s"):

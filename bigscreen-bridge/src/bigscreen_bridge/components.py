@@ -10,7 +10,7 @@ component only while its name has an owner and its last `get_state` was valid; a
 import copy
 import json
 
-from dbus_next import Message, MessageType
+from dbus_fast import Message, MessageType
 
 from .adapters import BridgeError
 from .hooks import DBusHook

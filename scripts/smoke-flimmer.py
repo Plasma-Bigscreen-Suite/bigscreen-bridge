@@ -11,8 +11,8 @@ import uuid
 from pathlib import Path
 
 import aiohttp
-from dbus_next import Message, MessageType
-from dbus_next.aio import MessageBus
+from dbus_fast import Message, MessageType
+from dbus_fast.aio import MessageBus
 
 BUS = "io.github.jclsn.Flimmer.Control"
 PATH = "/io/github/jclsn/Flimmer/Control"

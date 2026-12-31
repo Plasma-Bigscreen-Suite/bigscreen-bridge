@@ -25,7 +25,7 @@ ARG DEBIAN_FRONTEND=noninteractive
 COPY bigscreen-status/tests/build-bigscreen-ui.sh /tmp/build-bigscreen-ui.sh
 COPY requirements-tv.txt /tmp/requirements-tv.txt
 RUN apt-get update && apt-get install -y --no-install-recommends \
-      qt6-declarative-dev qml6-module-qttest python3 python3-dbus-next python3-venv dbus \
+      qt6-declarative-dev qml6-module-qttest python3 python3-venv dbus \
       cmake g++ git gettext kf6-extra-cmake-modules qt6-base-dev kf6-kirigami-dev kf6-ki18n-dev \
       kf6-kcolorscheme-dev kf6-kcoreaddons-dev kf6-kconfig-dev \
  && sh /tmp/build-bigscreen-ui.sh && rm /tmp/build-bigscreen-ui.sh \

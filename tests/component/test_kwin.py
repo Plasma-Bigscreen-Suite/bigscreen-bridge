@@ -4,7 +4,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from bigscreen_bridge.kwin import KWin
-from dbus_next import MessageType
+from dbus_fast import MessageType
 
 
 class Bus:

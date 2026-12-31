@@ -6,7 +6,7 @@ reports. Before installing it reads the bridge's `Status()` on the session bus a
 waits while anything is playing (every 10 minutes, for up to 4 hours). After the
 install restarts the bridge it waits for `/health`; if that never comes it points
 `venv` back at the previous version and restarts again. Stdlib only, apart from
-dbus-next, which the bridge already depends on. The token is never read or logged.
+dbus-fast, which the bridge already depends on. The token is never read or logged.
 
 Manual updates use this same updater. `update-request.json` in the install root, written
 by the bridge's `update_install` command or by `bigscreen-bridge update` just before they
@@ -340,8 +340,8 @@ def fetch_releases():
 
 
 def read_status():
-    from dbus_next import BusType
-    from dbus_next.aio import MessageBus
+    from dbus_fast import BusType
+    from dbus_fast.aio import MessageBus
 
     async def call():
         bus = await MessageBus(bus_type=BusType.SESSION).connect()

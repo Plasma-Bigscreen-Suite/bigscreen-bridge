@@ -13,7 +13,7 @@ from types import SimpleNamespace
 from bigscreen_bridge.mpris import MprisRegistry
 from bigscreen_bridge.sessions import SessionController
 from bigscreen_bridge.stremio import StremioHook
-from dbus_next.aio import MessageBus
+from dbus_fast.aio import MessageBus
 
 
 async def main(address):

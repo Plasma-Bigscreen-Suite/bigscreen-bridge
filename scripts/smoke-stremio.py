@@ -7,8 +7,8 @@ import os
 import uuid
 from pathlib import Path
 
-from dbus_next import Message, MessageType
-from dbus_next.aio import MessageBus
+from dbus_fast import Message, MessageType
+from dbus_fast.aio import MessageBus
 
 BUS = "io.github.shreyasajj.StremioTV.Control"
 PATH = "/io/github/shreyasajj/StremioTV/Control"

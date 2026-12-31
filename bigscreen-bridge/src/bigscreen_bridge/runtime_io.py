@@ -3,7 +3,7 @@
 import asyncio
 import os
 
-from dbus_next import Message, MessageType, Variant
+from dbus_fast import Message, MessageType, Variant
 
 from .adapters import BridgeError
 

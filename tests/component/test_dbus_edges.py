@@ -17,8 +17,8 @@ from bigscreen_bridge import runtime_io
 from bigscreen_bridge.adapters import BridgeError
 from bigscreen_bridge.kwin import KWin, Receiver
 from bigscreen_bridge.mpris import MprisRegistry
-from dbus_next import Message, MessageType, Variant
-from dbus_next.constants import RequestNameReply
+from dbus_fast import Message, MessageType, Variant
+from dbus_fast.constants import RequestNameReply
 
 WINDOWS = [
     {"id": "w1", "desktop": "io.github.shreyasajj.StremioTV", "active": False},
