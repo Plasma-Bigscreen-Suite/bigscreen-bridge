@@ -68,6 +68,7 @@ jobs:
         .github/workflows/neon-live.yml
       forbid-hosts-allow: |
         .github/workflows/neon-live.yml
+        .github/workflows/neon-outage.yml
         tests/integration/neon/**
       # No release job uses a cache or another job's files, and only main saves caches.
       workflow-policy: true
