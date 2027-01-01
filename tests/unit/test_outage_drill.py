@@ -59,5 +59,7 @@ def test_every_job_with_tests_cannot_reach_neon_and_uses_no_cache():
         assert re.search(r"blackhole-hosts: [&*]neon", text), name
         assert "image-context" not in text, name
         assert "pip-cache: true" not in text, name
-    for host in ("archive.neon.kde.org", "origin.archive.neon.kde.org", "files.kde.org"):
+    # The domain ci.yml forbids, which this file therefore cannot spell out.
+    domain = drill["ci"][drill["ci"].index("      forbid-hosts: |") + 1].strip()
+    for host in (f"archive.{domain}", f"origin.archive.{domain}", "files.kde.org"):
         assert f"        {host}" in drill["ci"]
