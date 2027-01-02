@@ -7,7 +7,8 @@
 # need this run to grant its release job `contents: write`. The report has another job id, so that
 # a drill on a branch cannot answer for the required check of its pull request.
 #
-# The hosts are unreachable on the runner only, not inside `docker build` or `docker run`.
+# The hosts are unreachable on the runner, in image builds and in the containers the jobs start. Not
+# covered: containers started from inside a `container:` job, and addresses that are hard-coded.
 name: KDE neon outage drill
 
 on:
@@ -25,7 +26,7 @@ jobs:
   ci:
     permissions:
       contents: read
-    uses: shreyasajj/ci/.github/workflows/python.yml@b8ab506b5bbf7d394793f23da7039e829a164bbc # v1.11.2
+    uses: shreyasajj/ci/.github/workflows/python.yml@021921762b5995c1e1d10d162758a841d0246fd1 # v1.12.0
     with:
       blackhole-hosts: &neon |
         archive.neon.kde.org
@@ -55,7 +56,7 @@ jobs:
   integration:
     permissions:
       contents: read
-    uses: shreyasajj/ci/.github/workflows/python.yml@b8ab506b5bbf7d394793f23da7039e829a164bbc # v1.11.2
+    uses: shreyasajj/ci/.github/workflows/python.yml@021921762b5995c1e1d10d162758a841d0246fd1 # v1.12.0
     with:
       blackhole-hosts: *neon
       python-version: "3.14"
@@ -70,7 +71,7 @@ jobs:
   py312:
     permissions:
       contents: read
-    uses: shreyasajj/ci/.github/workflows/python.yml@b8ab506b5bbf7d394793f23da7039e829a164bbc # v1.11.2
+    uses: shreyasajj/ci/.github/workflows/python.yml@021921762b5995c1e1d10d162758a841d0246fd1 # v1.12.0
     with:
       blackhole-hosts: *neon
       name: py312
@@ -89,7 +90,7 @@ jobs:
   py315:
     permissions:
       contents: read
-    uses: shreyasajj/ci/.github/workflows/python.yml@b8ab506b5bbf7d394793f23da7039e829a164bbc # v1.11.2
+    uses: shreyasajj/ci/.github/workflows/python.yml@021921762b5995c1e1d10d162758a841d0246fd1 # v1.12.0
     with:
       blackhole-hosts: *neon
       name: py315
@@ -111,7 +112,7 @@ jobs:
     permissions:
       contents: read
       actions: read
-    uses: shreyasajj/ci/.github/workflows/report.yml@b8ab506b5bbf7d394793f23da7039e829a164bbc # v1.11.2
+    uses: shreyasajj/ci/.github/workflows/report.yml@021921762b5995c1e1d10d162758a841d0246fd1 # v1.12.0
     with:
       needs: ${{ toJSON(needs) }}
       gates: combined=100
