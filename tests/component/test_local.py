@@ -206,6 +206,8 @@ async def test_begin_and_end_with_options_over_the_bus(local, peers):
         '{"resume": null}',
         '{"release_audio": true, "resume": "no"}',
         '{"release_audio": true, "later": true}',
+        '{"display": "yield"}',
+        '{"display": true}',
         " " * 16385,
         '{"resume": ' + "9" * 5000 + "}",
         '{"resume": ' + "[" * 16000 + "}",
@@ -217,6 +219,17 @@ async def test_begin_refuses_options_it_does_not_know(local, peers, options):
     reply = await call("Interruptions", "Begin", "cast", "mirror", options)
     assert reply.error_name == "org.freedesktop.DBus.Error.InvalidArgs"
     assert b.sessions.interruptions == {} and b.sessions.mpris.calls == []
+
+
+async def test_begin_takes_keep_and_says_so_in_the_list(local, peers):
+    b, _, call = local
+    await start(b, peers, "assist")
+    options = '{"release_audio": true, "display": "keep"}'
+    reply = await call("Interruptions", "Begin", "assist", "assist_speech", options)
+    assert set(json.loads(reply.body[0])) == {"interruption_id", "players"}
+    assert json.loads((await call("Interruptions", "List")).body[0])[0]["display"] == "keep"
+    reply = await call("Interruptions", "End", b.sessions.listing()[0]["id"], options)
+    assert reply.error_name == "org.freedesktop.DBus.Error.InvalidArgs"  # not for `End`
 
 
 async def test_an_owner_that_leaves_ends_its_release(local, peers):

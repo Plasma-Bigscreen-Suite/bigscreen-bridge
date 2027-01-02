@@ -30,6 +30,11 @@ close the device: it gets no hold, so nothing ever starts it.
 `resume`, given when an interruption begins or ends, says whether its players may resume. What `end`
 says wins; what `begin` said applies to every other ending, such as an owner that crashed. One
 interruption that ends with false is enough: its players stay paused for every other one too.
+
+A film may have the whole display, outside the desktop (`display.py`). Nothing an interruption is for
+could be seen then, so the bridge pauses the film, whether `begin` was told to pause or not, and asks
+for the display; the last interruption that ends gives up that claim before it resumes the film. One
+that begins with `display` "keep" only pauses the film, whose picture stays.
 """
 
 import asyncio
@@ -41,6 +46,7 @@ import time
 import uuid
 
 from .adapters import VIDEO_APPS, BridgeError
+from .display import ExclusiveDisplay
 from .hooks import READ_LIMIT, reported_audio
 
 LOG = logging.getLogger(__name__)
@@ -62,8 +68,11 @@ CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 
 
 class SessionController:
-    def __init__(self, bridge, mpris, monotonic=time.monotonic):
+    def __init__(self, bridge, mpris, monotonic=time.monotonic, display=None):
         self.bridge, self.mpris = bridge, mpris
+        self.display = display or ExclusiveDisplay()
+        self.display_lock = asyncio.Lock()
+        self.yielded = None  # {"id", "resume"}: the desktop was asked for, for all interruptions together
         self.monotonic = monotonic
         self.lock = asyncio.Lock()
         self.receipts = {}
@@ -71,7 +80,7 @@ class SessionController:
         self.pending = set()
         self.players = {}
         # id -> {"owner", "reason", "started", "players": {key: {"identity", "settled"}}, "task",
-        #        "resume": None or what `begin` said,
+        #        "resume": None or what `begin` said, "display": whether it needs the desktop,
         #        "audio": None or {key: {"app", "identity", "ours"}}, the players asked for the sound
         #        "answered": None or when the caller had its answer, "played": players that played
         #        after it, "asked": players that took the bridge's pause without confirming it,
@@ -319,21 +328,21 @@ class SessionController:
                     "ours": True,
                 }
 
-    async def begin(self, owner, reason, pause=True, deadline=None, resume=None):
+    async def begin(self, owner, reason, pause=True, deadline=None, resume=None, display=None):
         """Start an interruption and return its id within `deadline`, even while the bridge is busy."""
-        interruption_id, record = self._start(owner, reason, pause, resume)
+        interruption_id, record = self._start(owner, reason, pause, resume, display)
         await asyncio.wait({record["task"]}, timeout=deadline or BEGIN_DEADLINE)
         self._run(self._answered(record))
         return interruption_id
 
-    async def begin_release(self, owner, reason, deadline=None, resume=None):
+    async def begin_release(self, owner, reason, deadline=None, resume=None, display=None):
         """Start an interruption that also frees the audio device; answer once it is free.
 
         The answer comes within `deadline` in any case and says per player whether the device was
         released: true, false (not confirmed in time) or None (the application cannot tell).
         """
         until = asyncio.get_running_loop().time() + (deadline or RELEASE_DEADLINE)
-        interruption_id, record = self._start(owner, reason, True, resume, release=True)
+        interruption_id, record = self._start(owner, reason, True, resume, display, release=True)
         await asyncio.wait({record["task"]}, timeout=until - asyncio.get_running_loop().time())
         await self._closed(record, until)
         self._run(self._answered(record))
@@ -403,7 +412,7 @@ class SessionController:
             await asyncio.wait({read}, timeout=left)
             await asyncio.sleep(min(RELEASE_POLL, max(until - loop.time(), 0)))
 
-    def _start(self, owner, reason, pause, resume, release=False):
+    def _start(self, owner, reason, pause, resume, display, release=False):
         if owner not in OWNERS:
             raise BridgeError("invalid_request", "Unknown interruption owner")
         if not isinstance(reason, str) or len(reason) > REASON_LIMIT:
@@ -420,6 +429,7 @@ class SessionController:
             "players": {},
             "task": None,
             "resume": resume,
+            "display": display != "keep",
             "audio": {} if release else None,
             "answered": None,
             "played": set(),
@@ -433,7 +443,7 @@ class SessionController:
         self._inherit(record)  # an `end` may be waiting for the same lock, before this one
         self._target(record, self.players)
         self.interruptions[interruption_id] = record
-        record["task"] = self._run(self._begin(record, pause))
+        record["task"] = self._run(self._clear(record, pause))
         return interruption_id, record
 
     def _run(self, work):
@@ -457,17 +467,52 @@ class SessionController:
         if not task.cancelled() and task.exception() is not None:
             LOG.warning("Pausing for an interruption failed: %s", type(task.exception()).__name__)
 
+    async def _clear(self, record, pause):
+        """Pause the players, then have the desktop in front."""
+        await self._begin(record, pause)
+        if not record["display"]:
+            return
+        # Without the locks of the players: this takes seconds.
+        async with self.display_lock:
+            if not self.display.in_use:
+                return  # as nearly always, or another interruption has asked already
+            earlier = self.yielded
+            claim = f"{record['owner']}:{record['reason']}"
+            try:
+                yield_id, free = await self.display.ask(claim, record["resume"] is not False)
+            except BridgeError as exc:
+                LOG.warning("The film did not give the display to %s: %s", record["owner"], exc.code)
+                return
+            self.yielded = {"id": yield_id, "resume": earlier["resume"] if earlier else True}
+            if earlier:  # somebody else ended it, or the display did not come back in time
+                await self.display.end(earlier["id"], True)
+            if not free:
+                LOG.warning("The film did not give the display to %s in time", record["owner"])
+
+    async def _unclear(self, resume):
+        """An interruption has ended, and may be the last that needed the desktop."""
+        if not self.yielded:
+            return
+        self.yielded["resume"] &= resume is not False
+        if not any(record["display"] for record in self.interruptions.values()):
+            yielded, self.yielded = self.yielded, None
+            # Under one that keeps the display the film stays paused as well.
+            await self.display.end(yielded["id"], yielded["resume"] and not self.interruptions)
+
     async def _begin(self, record, pause):
         async with self.lock, self.bridge.lock:
             await self.refresh()
             self._hold(record, self.players, self.read_since)
             self._inherit(record)
             self._target(record, self.players)
-            if pause:
+            film = self.display.holder if record["display"] and self.display.in_use else None
+            if pause or film:
                 # A signal may release a hold while a pause is awaited, so iterate over a copy.
                 for key, hold in list(record["players"].items()):
                     player = self.players.get(key)
                     if hold["settled"] or not player or player["state"] != "playing":
+                        continue
+                    if not pause and player.get("app") != film:
                         continue
                     self.pending.add(key)
                     # The viewer has just paused it, only its state does not show that yet.
@@ -556,6 +601,7 @@ class SessionController:
                 return  # ended meanwhile, or expired
             if resume is None:
                 resume = record["resume"]
+            await self._unclear(resume)  # first: a film cannot go on while the desktop is asked for
             if record["audio"] is not None or resume is not None:
                 LOG.info(
                     "The interruption of %s ended; its players %s",
@@ -606,6 +652,7 @@ class SessionController:
                 "reason": record["reason"],
                 "players": sorted(record["players"]),
                 **({} if record["resume"] is None else {"resume": record["resume"]}),
+                **({} if record["display"] else {"display": "keep"}),
                 **(
                     {}
                     if record["audio"] is None
