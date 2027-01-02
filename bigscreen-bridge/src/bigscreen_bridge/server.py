@@ -35,6 +35,7 @@ from .couchside import KINDS, CouchsideHook, validate_content
 from .deep_links import parse_uri
 from .diagnostics import Recorder, close_reason
 from .discovery import advertise
+from .display import ExclusiveDisplay
 from .events import derive
 from .flimmer import FlimmerHook, validate_channel
 from .hooks import reported_audio, validate_page
@@ -47,6 +48,7 @@ from .local import (
     ControlInterface,
     InterruptionsInterface,
     RequestsInterface,
+    check_option,
     envelope,
     refusal,
 )
@@ -221,6 +223,7 @@ class Bridge:
         self.flimmer = None
         self.vacuumtube = None
         self.power = None
+        self.display = ExclusiveDisplay()  # a player with the whole display; the real one is set by serve()
         self.audio = None
         self.lights = None
         self.sessions = None
@@ -274,7 +277,12 @@ class Bridge:
         app["capabilities"] += [c for c in adapter.abilities if c in negotiated]
 
     def active_app(self):
-        """The snapshot's `active_app`: the app whose window is active, or the one under Glance."""
+        """The snapshot's `active_app`: the app whose window is active, or the one under Glance.
+
+        While a film has the whole display it is the film's, whatever window the desktop has active.
+        """
+        if self.display.in_use and any(app.id == self.display.holder for app in APPS):
+            return self.display.holder
         active = next(
             (app.id for app in APPS for w in self.wm.windows if w.get("active") and app.matches(w)), None
         )
@@ -306,7 +314,9 @@ class Bridge:
             if hook:
                 self._describe(app, ADAPTERS[app["id"]], hook)
         if self.power:
-            snapshot["power"] = self.power.state
+            # At once: the screen may have been switched off when the film took the display.
+            taken = {"display": self.power.taken()} if self.display.in_use else {}
+            snapshot["power"] = {**self.power.state, **taken}
         if self.audio:
             snapshot["audio"] = self.audio.state
         if self.lights and self.lights.state:
@@ -471,17 +481,21 @@ class Bridge:
         """Whether component `name` is on the session bus."""
         return self.components is not None and self.components.hooks[name].owner is not None
 
-    async def interruption_begin(self, owner, reason, pause=True, release_audio=False, resume=None):
+    async def interruption_begin(
+        self, owner, reason, pause=True, release_audio=False, resume=None, display=None
+    ):
         """`{"interruption_id"}`; with `release_audio` also `players`, once the sound is free.
 
-        `resume` applies whenever the interruption ends without its own `resume`.
+        `resume` applies whenever the interruption ends without its own `resume`. `display` "keep": a
+        film with the whole display keeps it, paused.
         """
         if not self.sessions:
             raise BridgeError("unsupported", "Media sessions are unavailable")
         if release_audio:
-            result = await self.sessions.begin_release(owner, reason, resume=resume)
+            result = await self.sessions.begin_release(owner, reason, resume=resume, display=display)
         else:
-            result = {"interruption_id": await self.sessions.begin(owner, reason, pause, resume=resume)}
+            begun = await self.sessions.begin(owner, reason, pause, resume=resume, display=display)
+            result = {"interruption_id": begun}
         # The reply must not wait for clients.
         self.later(self._notify_begun(self.sessions.interruptions.get(result["interruption_id"])))
         return result
@@ -592,6 +606,15 @@ class Bridge:
             return await self._focus(app)
 
     async def _focus(self, app):
+        if self.display.in_use and self.display.holder == app.id:
+            if self.display.state != "returning":
+                return {"app": app.id}  # its film is what is on the screen
+            await self.display.back()
+        # Before anything is launched or activated: behind a film nobody would see it.
+        async with self.display.desktop("focus"):
+            return await self._activate(app)
+
+    async def _activate(self, app):
         # Compositor closing animations can outlive a process; query live windows before launch decisions.
         await self.wm.refresh()
         hook = self.hook(app.id)
@@ -815,14 +838,16 @@ class Bridge:
             # The owner is always Home Assistant; `id` is the request's own id.
             begin = command == "interrupt_begin"
             argument, names = (
-                ("reason", ("release_audio", "resume")) if begin else ("interruption_id", ("resume",))
+                ("reason", ("release_audio", "resume", "display"))
+                if begin
+                else ("interruption_id", ("resume",))
             )
             options = {name: request[name] for name in names if name in request}
             if request.keys() - {"id", "command", argument, *names}:
                 raise BridgeError("invalid_request", "Unexpected command arguments")
             for name, value in options.items():
-                if not isinstance(value, bool):
-                    raise BridgeError("invalid_request", f"{name} must be boolean")
+                if problem := check_option(name, value):
+                    raise BridgeError("invalid_request", problem)
             if begin:
                 return await self.interruption_begin("home_assistant", request.get("reason", ""), **options)
             if not isinstance(request.get("interruption_id"), str):
@@ -1115,7 +1140,10 @@ async def serve(config_path, diagnostics=None):
             hook.recorder = bridge.diagnostics
 
         system_bus = await MessageBus(bus_type=BusType.SYSTEM).connect()
-        bridge.power = PowerManager(wm.bus, system_bus, config.get("power", {}), changed=changed)
+        bridge.display = ExclusiveDisplay(wm.bus)
+        bridge.power = PowerManager(
+            wm.bus, system_bus, config.get("power", {}), changed=changed, exclusive=bridge.display
+        )
         bridge.audio = AudioManager()
         bridge.lights = Lights(config, wm.bus, system_bus, user=getpass.getuser())
         bridge.sendspin = SendspinMonitor()
@@ -1125,7 +1153,7 @@ async def serve(config_path, diagnostics=None):
             Path(config_path).parent / "sendspin.json", config.get("pause_music_for_video", True)
         )
         mpris = MprisRegistry(wm.bus)
-        bridge.sessions = SessionController(bridge, mpris)
+        bridge.sessions = SessionController(bridge, mpris, display=bridge.display)
         bridge.updates = Updates(config_path)
         await bridge.updates.refresh()
         mpris.changed = bridge.sessions.transition
@@ -1145,6 +1173,13 @@ async def serve(config_path, diagnostics=None):
             if hook in hooks:
                 hook.on_change = functools.partial(bridge.sessions.noticed, hook, wake.set)
             await hook.subscribe()
+
+        def display_changed():
+            bridge.later(bridge.notify())
+            wake.set()  # the speaker hold follows the app in front
+
+        await bridge.display.subscribe()
+        bridge.display.on_change = display_changed
         await asyncio.gather(
             bridge.power.initialize(), bridge.audio.refresh(), mpris.initialize(), bridge.lights.refresh()
         )

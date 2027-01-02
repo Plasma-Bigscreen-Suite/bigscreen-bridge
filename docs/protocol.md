@@ -908,6 +908,7 @@ WebSocket commands, for Home Assistant (the owner is always `home_assistant`):
   pausing finishes in the background and is announced in the next state.
 - `{"id", "command": "interrupt_begin", "reason"?, "release_audio": true, "resume"?}` →
   `{"interruption_id", "players": [...]}` (below).
+- `interrupt_begin` also takes `"display": "keep"` (see "A film that has the whole display").
 - `{"id", "command": "interrupt_end", "interruption_id", "resume"?}` → `{}`. An unknown id does
   nothing, and so does the id of an interruption that `home_assistant` does not own: a client can
   read those in the snapshot but not end them. `id` stays the request's own id.
@@ -966,6 +967,33 @@ An explicit player command during the interruption takes the player back as alwa
 wait for it. The bridge logs which apps released the device and, at the end, whether players may
 resume; never titles or the reason.
 
+### A film that has the whole display
+
+Dolby Vision films are played by a program outside the desktop, which has the whole display meanwhile: no
+window can be seen. The session service `org.bigscreen.ExclusiveDisplay` says so and gives the display back
+on request (`Yield`), until that is ended (`EndYield`). Without that service, or while its state is `free`,
+nothing in this section applies. The bridge never starts the service. While the display is in use:
+
+- **An interruption gets the desktop.** `Begin` and `Guard` both pause the film (it cannot go on without the
+  display) and the bridge calls `Yield`. They answer as quickly as always, which may be before the desktop is
+  back; that takes about a second, at most 5. The bridge asks once for all interruptions together and gives
+  the claim up when the last of them has ended, before it resumes the film; if one ended with `resume: false`
+  the film stays paused. A film that was paused already gives way too, and stays paused.
+- **`"display": "keep"`**, an option of `Begin` and `interrupt_begin`, pauses the film and leaves it the
+  display, with the picture standing: for an owner that only needs the sound, or that draws into the
+  picture. It changes nothing while the display is free. `List` shows it. Any other value is refused, and
+  so is the option by a bridge that does not know it (`InvalidArgs`, `invalid_request`): call again without.
+- **`focus`, `open` and `open_uri` of another application** get the desktop first, and the film stays paused.
+  If the display does not come back within 5 seconds the answer is `busy` and nothing is launched. The
+  application of the film is in front already.
+- **`screen_off`** takes the display from the film first, which stays paused.
+- **The snapshot** has the film's application as `active_app`, whatever window the desktop has active, so the
+  speaker's hold and the `*_active` commands follow the film. `power.display` is on, without asking the
+  desktop, which has no screen. The film itself is that application's `media`, as always.
+
+The service drops a claim after one hour. An interruption that lasts longer goes on, and its film stays paused,
+but another film may take the display then.
+
 ## Local command and request interfaces (session bus)
 
 Three more interfaces sit at `/org/bigscreen/Bridge` on the name `org.bigscreen.Bridge`:
@@ -974,7 +1002,7 @@ Three more interfaces sit at `/org/bigscreen/Bridge` on the name `org.bigscreen.
 | --- | --- | --- |
 | `org.bigscreen.Bridge.Interruptions` | `Begin(s owner, s reason) → s id` | pause what plays |
 | | `Guard(s owner, s reason) → s id` | pause nothing; resume what paused itself after the answer |
-| | `Begin(s owner, s reason, s options) → s result` | `options` `{"release_audio": true}`: also free the audio device; `{"resume": false}`: leave its players paused however it ends |
+| | `Begin(s owner, s reason, s options) → s result` | `options` `{"release_audio": true}`: also free the audio device; `{"resume": false}`: leave its players paused however it ends; `{"display": "keep"}`: leave a film the whole display |
 | | `End(s id)` | end it, resuming per the rules above |
 | | `End(s id, s options)` | `options` `{"resume": false}`: leave its players paused |
 | | `List() → s` | JSON `[{"id", "owner", "reason", "players": [...]}]` |

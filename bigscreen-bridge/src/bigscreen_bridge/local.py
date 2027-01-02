@@ -7,7 +7,8 @@ All three sit at `/org/bigscreen/Bridge` beside the KWin receiver and the Status
     Guard(s owner, s reason) -> s id   pause nothing; resume what then paused itself
     End(s id)                          resume what this interruption paused, if still untouched
     List() -> s                        JSON [{"id", "owner", "reason", "players"}]
-    Begin(s owner, s reason, s options) -> s   options: JSON {"release_audio": bool, "resume": bool}
+    Begin(s owner, s reason, s options) -> s   options: JSON {"release_audio": bool, "resume": bool,
+                                                              "display": "keep"}
     End(s id, s options)                       options: JSON {"resume": bool}
   org.bigscreen.Bridge.Control
     Execute(s request) -> s            a small allow-list of the WebSocket commands (and updates)
@@ -95,8 +96,15 @@ def refusal(code, message, request_id=""):
     return envelope({"id": request_id, "ok": False, "error": {"code": code, "message": message}})
 
 
+def check_option(name, value):
+    """What is wrong with the value of an interruption's option, or None."""
+    if name == "display":
+        return None if value == "keep" else 'display must be "keep"'
+    return None if isinstance(value, bool) else f"{name} must be boolean"
+
+
 def parse_options(text, *names):
-    """The options of a JSON object that may have the booleans `names`."""
+    """The options of a JSON object that may have those of `names`."""
     try:
         options = json.loads(text) if len(text.encode()) <= REQUEST_LIMIT else None
     except (ValueError, RecursionError):  # also a number of thousands of digits, and deep nesting
@@ -105,8 +113,8 @@ def parse_options(text, *names):
         known = " and ".join(names)
         raise DBusError(ErrorType.INVALID_ARGS, f"The options must be a JSON object with only {known}")
     for name, value in options.items():
-        if not isinstance(value, bool):
-            raise DBusError(ErrorType.INVALID_ARGS, f"{name} must be boolean")
+        if problem := check_option(name, value):
+            raise DBusError(ErrorType.INVALID_ARGS, problem)
     return options
 
 
@@ -168,7 +176,7 @@ class InterruptionsInterface(ServiceInterface):
             raise DBusError(BUSY if exc.code == "busy" else ErrorType.INVALID_ARGS, str(exc)) from exc
 
     async def _begin_with_options(self, owner, reason, options):
-        options = parse_options(options, "release_audio", "resume")
+        options = parse_options(options, "release_audio", "resume", "display")
         return json.dumps(await self._start(owner, reason, True, **options))
 
     async def _end_with_options(self, interruption_id, options):

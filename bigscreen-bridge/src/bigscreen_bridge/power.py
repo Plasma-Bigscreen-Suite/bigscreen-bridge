@@ -9,6 +9,7 @@ from pathlib import Path
 from dbus_fast import MessageType
 
 from .adapters import BridgeError
+from .display import ExclusiveDisplay
 from .runtime_io import call, desktop_environment, properties, run
 
 LOGIN = "org.freedesktop.login1"
@@ -76,8 +77,10 @@ class PowerManager:
         changed=lambda: None,
         delay=asyncio.sleep,
         clock=time.monotonic,
+        exclusive=None,
     ):
         self.session_bus, self.system_bus = session_bus, system_bus
+        self.exclusive = exclusive or ExclusiveDisplay()
         self.config = config or {}
         allowed = self.config.get("allowed_system_actions", [])
         if not isinstance(allowed, list) or any(action not in METHODS for action in allowed):
@@ -135,13 +138,22 @@ class PowerManager:
         self.on_prepare(message.member, value)
         self.changed()
 
+    def taken(self):
+        """The display while a player outside the desktop has it: on, though the desktop has no screen."""
+        display = self.state["display"]
+        return {**display, "display_on": True, "outputs": dict.fromkeys(display["outputs"], "on")}
+
     async def _display(self):
         if not self.display_command:
             return {"supported": False, "display_on": None, "outputs": {}}
+        if self.exclusive.in_use:
+            return self.taken()
         try:
-            return parse_dpms(await self.runner(self.display_command, "--dpms", "show", env=self.env))
+            found = parse_dpms(await self.runner(self.display_command, "--dpms", "show", env=self.env))
         except (BridgeError, OSError):
-            return {"supported": False, "display_on": None, "outputs": {}}
+            found = {"supported": False, "display_on": None, "outputs": {}}
+        # Taken while this looked: then it may have seen no screen.
+        return self.taken() if self.exclusive.in_use else found
 
     async def refresh(self):
         self.state["display"] = await self._display()
@@ -220,6 +232,16 @@ class PowerManager:
         return {"action": action, "status": "submitted", "completion_confirmed": False}
 
     async def display(self, enabled):
+        if enabled or not self.display_command:
+            return await self._switch(enabled)
+        # Nothing of the desktop's reaches a display that a player has for itself.
+        async with self.exclusive.desktop("screen_off") as interrupted:
+            deadline = self.clock() + 3  # its screen is back a moment after the display
+            while interrupted and not (await self._display())["supported"] and self.clock() < deadline:
+                await self.delay(0.2)
+            return await self._switch(enabled)
+
+    async def _switch(self, enabled):
         self.state["display"] = await self._display()
         if not self.state["display"]["supported"]:
             raise BridgeError("unsupported", "Wayland display power control is unavailable")
